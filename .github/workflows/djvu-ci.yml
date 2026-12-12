@@ -3,9 +3,7 @@ name: DjVu CI
 on:
   push:
     branches: [master, main]
-    paths: ['Saraff.DjVu.NET/**', '.github/workflows/djvu-ci.yml']
   pull_request:
-    paths: ['Saraff.DjVu.NET/**', '.github/workflows/djvu-ci.yml']
   workflow_dispatch:
 
 permissions:
@@ -14,10 +12,6 @@ permissions:
 concurrency:
   group: djvu-ci-${{ github.ref }}
   cancel-in-progress: true
-
-defaults:
-  run:
-    working-directory: Saraff.DjVu.NET
 
 jobs:
   windows:
@@ -47,7 +41,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: djvu-nuget-windows-managed
-          path: Saraff.DjVu.NET/artifacts/*.nupkg
+          path: artifacts/*.nupkg
           if-no-files-found: error
           retention-days: 7
 
@@ -86,8 +80,8 @@ jobs:
         with:
           name: djvu-nuget-linux-native
           path: |
-            Saraff.DjVu.NET/artifacts/*.nupkg
-            Saraff.DjVu.NET/native/Saraff.DjVu.Shim/build/linux-x64/Release/djvulibre_*.orig.tar.xz
+            artifacts/*.nupkg
+            native/Saraff.DjVu.Shim/build/linux-x64/Release/djvulibre_*.orig.tar.xz
           if-no-files-found: error
           retention-days: 7
 

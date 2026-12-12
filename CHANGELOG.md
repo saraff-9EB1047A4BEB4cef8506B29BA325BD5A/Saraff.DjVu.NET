@@ -34,6 +34,9 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- NuGet publishing workflow with tag-driven versioning, pinned `win-x64` and
+  `linux-x64` native asset builds, `Release` package verification, symbol
+  packages, and OIDC trusted publishing (`NUGET_USER`).
 - Initial standalone `Saraff.DjVu.NET` solution targeting
   `netstandard2.0`, `net48` (Windows), and `net10.0`.
 - Managed IFF container reader and writer with big-endian lengths, nested

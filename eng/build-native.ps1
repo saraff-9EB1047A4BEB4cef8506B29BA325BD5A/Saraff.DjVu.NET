@@ -3,7 +3,9 @@ param(
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Release",
     [string]$DjvuLibreRoot = "",
-    [string]$DjvuLibreBin = ""
+    [string]$DjvuLibreBin = "",
+    [string]$DjvuLibreInclude = "",
+    [string]$DjvuLibreLibrary = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,6 +27,12 @@ $cmakeArguments = @(
 )
 if (-not [string]::IsNullOrEmpty($DjvuLibreRoot)) {
     $cmakeArguments += "-DCMAKE_PREFIX_PATH=$DjvuLibreRoot"
+}
+if (-not [string]::IsNullOrEmpty($DjvuLibreInclude)) {
+    $cmakeArguments += "-DDJVULIBRE_INCLUDE_DIR=$DjvuLibreInclude"
+}
+if (-not [string]::IsNullOrEmpty($DjvuLibreLibrary)) {
+    $cmakeArguments += "-DDJVULIBRE_LIBRARY=$DjvuLibreLibrary"
 }
 
 & cmake @cmakeArguments

@@ -438,12 +438,43 @@ output for `net48` builds. NuGet runtime assets handle publish, and the
 
 Verify the packed package end-to-end. `ManagedOnly` requires a package with no
 native assets; `Native` requires the full native set and runs a native
-encode/render round-trip from the consumer:
+encode/render round-trip from the consumer. `Release` requires both `win-x64`
+and `linux-x64` native assets in one package and is used by the publish
+workflow:
 
 ```powershell
 pwsh eng/verify-package.ps1 -Mode ManagedOnly
 pwsh eng/verify-package.ps1 -Mode Native
+pwsh eng/verify-package.ps1 -Mode Release -Version 0.1.0
 ```
+
+The Windows shim uses the MSVC runtime, so Windows consumers need the Microsoft
+Visual C++ 2015-2022 Redistributable (x64).
+
+## Publishing to NuGet
+
+Releases are published by `.github/workflows/djvu-publish.yml`. Pushing a tag
+such as `v0.1.0` builds the `win-x64` and `linux-x64` native assets, runs the
+tests, packs one `Saraff.DjVu` package with symbols, verifies it in `Release`
+mode, and pushes it to nuget.org. A manual run accepts an explicit version and
+a `dry_run` switch.
+
+Windows native assets are built from the pinned
+[DjVuLibre x64 fork](https://github.com/majkimester/DjVuLibre) at commit
+`c7857e8d8e55c63894b69cb5b3ed66c897cc0e1b` plus libjpeg 6b; Linux builds the
+shim from the pinned DjVuLibre source archive.
+
+Publishing uses NuGet trusted publishing through GitHub OIDC:
+
+1. On nuget.org create a trusted publishing policy for this repository, the
+   workflow file `djvu-publish.yml`, and the environment `release`; grant it
+   the scope needed to publish new packages for `Saraff.DjVu`.
+2. Add a repository secret `NUGET_USER` with the nuget.org username of the
+   policy creator (not the email address).
+3. Optionally protect the `release` environment with required reviewers.
+
+The workflow exchanges the GitHub OIDC token for a short-lived NuGet key with
+`NuGet/login@v1`; no long-lived NuGet API key is stored in the repository.
 
 ## Building and testing
 
@@ -464,7 +495,8 @@ CI is defined in the repository root at `.github/workflows/djvu-ci.yml`.
 Windows runs `net10.0` and `net48` with the CLI tools required and verifies a
 managed-only package. Linux installs `libdjvulibre21` and `djvulibre-bin`, builds
 the shim from pinned DjVuLibre source, requires native/CLI/shim, and runs the
-published consumers on a runtime image without `libdjvulibre-dev`.
+published consumers on a runtime image without `libdjvulibre-dev`. NuGet
+publishing is defined in `.github/workflows/djvu-publish.yml`.
 
 ## Repository layout
 

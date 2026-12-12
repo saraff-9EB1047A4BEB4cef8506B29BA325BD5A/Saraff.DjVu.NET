@@ -48,6 +48,17 @@ complete source code (including the exact DjVuLibre version and build scripts)
 and the GPL license text, or a valid written offer to provide the source.
 Build scripts in `eng/` and `native/` document the expected build inputs.
 
+The release workflow pins the native inputs:
+
+- Windows: `majkimester/DjVuLibre` commit
+  `c7857e8d8e55c63894b69cb5b3ed66c897cc0e1b` (DjVuLibre 3.5.28 with x64
+  project configurations) and libjpeg 6b
+  (`jpegsrc.v6b.tar.gz`, SHA-256
+  `75c3ec241e9996504fe02a9ed4d12f16b74ade713972f3db9e65ce95cd27e35d`).
+- Linux: `djvulibre_3.5.30.1.orig.tar.xz`, SHA-256
+  `e38eae20427fa7b17787482f1dd00e88b173913d59f5f8bc5175ee40a02872f2`.
+
+
 ## CLI tools
 
 The CLI fallback invokes external tools such as `cjb2`, `c44`, `cpaldjvu`, and

@@ -1,7 +1,7 @@
 param(
     [string]$Version = "0.1.0-local-$(Get-Date -Format yyyyMMddHHmmss)",
     [ValidateSet("Debug", "Release")][string]$Configuration = "Release",
-    [ValidateSet("ManagedOnly", "Native")][string]$Mode = "ManagedOnly",
+    [ValidateSet("ManagedOnly", "Native", "Release")][string]$Mode = "ManagedOnly",
     [string]$RuntimeSmokeOutput = ""
 )
 
@@ -13,10 +13,15 @@ $onWindows = $env:OS -eq "Windows_NT"
 $architecture = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
 $rid = if ($onWindows) { "win-$architecture" } else { "linux-$architecture" }
 $nativeFiles = if ($onWindows) { @("libdjvulibre.dll", "libjpeg.dll", "saraff_djvu_shim.dll") } else { @("libsaraff_djvu_shim.so") }
+$releaseNativeFiles = [ordered]@{
+    "win-x64" = @("libdjvulibre.dll", "libjpeg.dll", "saraff_djvu_shim.dll")
+    "linux-x64" = @("libsaraff_djvu_shim.so")
+}
+$consumerMode = if ($Mode -eq "ManagedOnly") { "ManagedOnly" } else { "Native" }
 $temp = Join-Path ([System.IO.Path]::GetTempPath()) ("saraff-djvu-consumer-" + [guid]::NewGuid().ToString("N"))
 $packTemp = Join-Path ([System.IO.Path]::GetTempPath()) ("saraff-djvu-pack-" + [guid]::NewGuid().ToString("N"))
-if ($RuntimeSmokeOutput -and ($onWindows -or $Mode -ne "Native")) {
-    throw "RuntimeSmokeOutput is only supported for Linux native verification."
+if ($RuntimeSmokeOutput -and ($onWindows -or $Mode -eq "ManagedOnly")) {
+    throw "RuntimeSmokeOutput is only supported for Linux native and release verification."
 }
 if ($RuntimeSmokeOutput) {
     $RuntimeSmokeOutput = [System.IO.Path]::GetFullPath($RuntimeSmokeOutput)
@@ -38,6 +43,11 @@ try {
         if ($onWindows) { $required += "lib/net48/Saraff.DjVu.dll" }
         if ($Mode -eq "Native") {
             $required += @($nativeFiles | ForEach-Object { "runtimes/$rid/native/$_" })
+        }
+        elseif ($Mode -eq "Release") {
+            foreach ($releaseRid in $releaseNativeFiles.Keys) {
+                $required += @($releaseNativeFiles[$releaseRid] | ForEach-Object { "runtimes/$releaseRid/native/$_" })
+            }
         }
         foreach ($entry in $required) {
             if ($entries -cnotcontains $entry) { throw "Package is missing '$entry'." }
@@ -157,9 +167,9 @@ Console.WriteLine("OK " + framework + " " + args[1]);
             }
             if ($RuntimeSmokeOutput) { continue }
             switch ($tfm) {
-                "net48" { & (Join-Path $output "Consumer.exe") ".NETFramework,Version=v4.8" $Mode }
-                "net10.0" { & dotnet (Join-Path $output "Consumer.dll") ".NETCoreApp,Version=v10.0" $Mode }
-                "net8.0" { & dotnet (Join-Path $output "Consumer.dll") ".NETStandard,Version=v2.0" $Mode }
+                "net48" { & (Join-Path $output "Consumer.exe") ".NETFramework,Version=v4.8" $consumerMode }
+                "net10.0" { & dotnet (Join-Path $output "Consumer.dll") ".NETCoreApp,Version=v10.0" $consumerMode }
+                "net8.0" { & dotnet (Join-Path $output "Consumer.dll") ".NETStandard,Version=v2.0" $consumerMode }
             }
             if ($LASTEXITCODE -ne 0) { throw "$tfm consumer failed." }
         }

@@ -1,0 +1,247 @@
+name: Publish
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version to publish (for example 0.1.0 or 0.1.0-beta1)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Build and validate the package without publishing'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nuget-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native build prerequisites
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake autoconf automake libtool pkg-config
+      - name: Build the linux-x64 shim
+        run: bash eng/build-native.sh linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-x64
+          path: src/Saraff.DjVu/runtimes/linux-x64/native
+          if-no-files-found: error
+          retention-days: 1
+
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build DjVuLibre x64 from the pinned source
+        shell: pwsh
+        env:
+          DJVULIBRE_FORK: https://github.com/majkimester/DjVuLibre.git
+          DJVULIBRE_SHA: c7857e8d8e55c63894b69cb5b3ed66c897cc0e1b
+          JPEG_SHA256: 75c3ec241e9996504fe02a9ed4d12f16b74ade713972f3db9e65ce95cd27e35d
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'djvulibre'
+          if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+          git init $root
+          if ($LASTEXITCODE -ne 0) { throw 'git init failed.' }
+          git -C $root remote add origin $env:DJVULIBRE_FORK
+          git -C $root fetch --depth 1 origin $env:DJVULIBRE_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'DjVuLibre fetch failed.' }
+          git -C $root checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'DjVuLibre checkout failed.' }
+          $actual = (git -C $root rev-parse HEAD).Trim()
+          if ($actual -ne $env:DJVULIBRE_SHA) {
+            throw "DjVuLibre checkout '$actual' does not match the pinned commit."
+          }
+
+          $jpegDir = Join-Path $root 'win32/jpeg'
+          $jpegArchive = Join-Path $jpegDir 'jpegsrc.v6b.tar.gz'
+          Invoke-WebRequest 'https://www.ijg.org/files/jpegsrc.v6b.tar.gz' -OutFile $jpegArchive
+          $hash = (Get-FileHash -LiteralPath $jpegArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:JPEG_SHA256) {
+            throw "The libjpeg archive hash '$hash' does not match the pinned value."
+          }
+          tar -xf $jpegArchive -C $jpegDir
+          if ($LASTEXITCODE -ne 0) { throw 'The libjpeg archive could not be extracted.' }
+          if (!(Test-Path -LiteralPath (Join-Path $jpegDir 'jpeg-6b/jcapimin.c'))) {
+            throw 'The libjpeg source tree was not extracted.'
+          }
+
+          msbuild (Join-Path $root 'win32/djvulibre/libdjvulibre/libdjvulibre.vcxproj') `
+            /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 `
+            "/p:SolutionDir=$root\win32\djvulibre\"
+          if ($LASTEXITCODE -ne 0) { throw 'DjVuLibre build failed.' }
+
+          $binDir = Join-Path $env:RUNNER_TEMP 'djvulibre-bin'
+          New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+          foreach ($name in @('libdjvulibre.dll', 'libjpeg.dll', 'libdjvulibre.lib')) {
+            $file = Get-ChildItem -LiteralPath $root -Recurse -File -Filter $name |
+              Where-Object { $_.FullName -match '[\\/](x64|Release)[\\/]' } |
+              Select-Object -First 1
+            if (!$file) { throw "DjVuLibre build output '$name' was not found." }
+            Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $binDir $name) -Force
+          }
+
+          "SARAFF_DJVULIBRE_SOURCE=$root" >> $env:GITHUB_ENV
+          "SARAFF_DJVULIBRE_BIN=$binDir" >> $env:GITHUB_ENV
+      - name: Build and stage the win-x64 shim
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = $env:SARAFF_DJVULIBRE_SOURCE
+          $bin = $env:SARAFF_DJVULIBRE_BIN
+          $config = @"
+          #ifndef SARAFF_DJVULIBRE_CONFIG_H
+          #define SARAFF_DJVULIBRE_CONFIG_H
+          #define HAVE_NAMESPACES 1
+          #define HAVE_STDINCLUDES 1
+          #define HAVE_STDINT_H 1
+          #define HAVE_INTTYPES_H 1
+          #define HAVE_WCHAR_H 1
+          #define HAVE_MBSTATE_T 1
+          #define HAVE_EXCEPTIONS 1
+          #endif
+          "@
+          Set-Content -LiteralPath (Join-Path $source 'config.h') -Encoding ASCII -Value $config
+          ./eng/build-native.ps1 -RuntimeIdentifier win-x64 `
+            -DjvuLibreInclude $source `
+            -DjvuLibreLibrary (Join-Path $bin 'libdjvulibre.lib') `
+            -DjvuLibreBin $bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-win-x64
+          path: src/Saraff.DjVu/runtimes/win-x64/native
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [native-linux, native-windows]
+    runs-on: windows-latest
+    environment: release
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Download native assets
+        uses: actions/download-artifact@v4
+        with:
+          name: native-win-x64
+          path: ${{ runner.temp }}/native-win-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-linux-x64
+          path: ${{ runner.temp }}/native-linux-x64
+      - name: Stage native assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $targets = [ordered]@{
+            'win-x64' = "$env:RUNNER_TEMP/native-win-x64"
+            'linux-x64' = "$env:RUNNER_TEMP/native-linux-x64"
+          }
+          foreach ($rid in $targets.Keys) {
+            $destination = "src/Saraff.DjVu/runtimes/$rid/native"
+            New-Item -ItemType Directory -Path $destination -Force | Out-Null
+            Copy-Item -Path (Join-Path $targets[$rid] '*') -Destination $destination -Force
+          }
+          Get-ChildItem -Recurse src/Saraff.DjVu/runtimes -File | Format-Table FullName, Length
+      - name: Resolve package version
+        id: version
+        shell: pwsh
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $versionPattern = '^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?$'
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $version = $env:REQUESTED_VERSION
+          }
+          else {
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -notmatch '^v(?<version>\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)$') {
+              throw "Tag '$tag' does not contain a valid package version."
+            }
+            $version = $Matches.version
+          }
+          $version = $version.Trim()
+          if ($version -notmatch $versionPattern) {
+            throw "Version '$version' is not a valid NuGet version."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Output "Publishing Saraff.DjVu $version."
+      - name: Install DjVuLibre CLI tools
+        shell: pwsh
+        run: |
+          choco install djvu-libre --version=3.5.29.412 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'DjVuLibre installation failed.' }
+          $toolDir = @("${env:ProgramFiles(x86)}\DjVuLibre", "$env:ProgramFiles\DjVuLibre") |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_ 'cjb2.exe') } | Select-Object -First 1
+          if (!$toolDir) { throw 'DjVuLibre CLI directory not found.' }
+          "SARAFF_DJVU_TOOL_DIR=$toolDir" >> $env:GITHUB_ENV
+      - name: Stage test native assets
+        shell: pwsh
+        run: |
+          $destination = 'tests/Saraff.DjVu.Tests/native/win-x64'
+          New-Item -ItemType Directory -Path $destination -Force | Out-Null
+          Copy-Item -Path 'src/Saraff.DjVu/runtimes/win-x64/native/*' -Destination $destination -Force
+      - name: Test (native, shim and CLI required)
+        env:
+          SARAFF_DJVU_REQUIRE_NATIVE: '1'
+          SARAFF_DJVU_REQUIRE_CLI: '1'
+          SARAFF_DJVU_REQUIRE_SHIM: '1'
+        run: dotnet test Saraff.DjVu.sln -c Release -p:ContinuousIntegrationBuild=true
+      - name: Pack and verify the release package
+        shell: pwsh
+        run: ./eng/verify-package.ps1 -Mode Release -Version '${{ steps.version.outputs.version }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuget-packages
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+      - name: NuGet login (OIDC -> temporary API key)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      - name: Publish package
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
+        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          $source = 'https://api.nuget.org/v3/index.json'
+          foreach ($package in @(Get-ChildItem artifacts -Filter '*.nupkg' -File)) {
+            Write-Output "Pushing $($package.Name)"
+            dotnet nuget push $package.FullName --api-key $env:NUGET_API_KEY --source $source --no-symbols --skip-duplicate
+            if ($LASTEXITCODE -ne 0) { throw "Failed to push $($package.Name)." }
+          }
+          foreach ($package in @(Get-ChildItem artifacts -Filter '*.snupkg' -File)) {
+            Write-Output "Pushing symbols $($package.Name)"
+            dotnet nuget push $package.FullName --api-key $env:NUGET_API_KEY --source $source --skip-duplicate
+            if ($LASTEXITCODE -ne 0) { throw "Failed to push $($package.Name)." }
+          }
