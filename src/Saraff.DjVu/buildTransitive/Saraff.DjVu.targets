@@ -1,0 +1,17 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Modern .NET resolves native package assets through the SDK. An ambiguous
+       AnyCPU .NET Framework target must opt in with a RID or process architecture. -->
+  <Target Name="SaraffDjVuSelectNativeAssets" BeforeTargets="AssignTargetPaths"
+          Condition="'$(OS)' == 'Windows_NT' and '$(TargetFrameworkIdentifier)' == '.NETFramework'">
+    <PropertyGroup>
+      <_SaraffDjVuRid>$(RuntimeIdentifier)</_SaraffDjVuRid>
+      <_SaraffDjVuRid Condition="'$(_SaraffDjVuRid)' == '' and ('$(PlatformTarget)' == 'x86' or '$(PlatformTarget)' == 'x64' or '$(PlatformTarget)' == 'arm64')">win-$(PlatformTarget.ToLowerInvariant())</_SaraffDjVuRid>
+      <_SaraffDjVuRid Condition="'$(_SaraffDjVuRid)' == '' and '$(Prefer32Bit)' == 'true' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe')">win-x86</_SaraffDjVuRid>
+      <_SaraffDjVuNativeSourceDir Condition="$([System.String]::Copy('$(_SaraffDjVuRid)').StartsWith('win-'))">$(MSBuildThisFileDirectory)..\runtimes\$(_SaraffDjVuRid)\native\</_SaraffDjVuNativeSourceDir>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_SaraffDjVuNativeSourceDir)' != ''">
+      <None Include="$(_SaraffDjVuNativeSourceDir)*.dll" Link="%(Filename)%(Extension)"
+            CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
+    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('Windows'))">netstandard2.0;net48;net10.0</TargetFrameworks>
+    <RootNamespace>Saraff.DjVu</RootNamespace>
+    <AssemblyName>Saraff.DjVu</AssemblyName>
+    <Version>0.1.0</Version>
+    <Authors>SARAFF SOFTWARE</Authors>
+    <Company>SARAFF SOFTWARE</Company>
+    <Product>Saraff.DjVu.NET</Product>
+    <Title>Saraff.DjVu.NET</Title>
+    <Description>Reader and writer for DjVu documents and images.</Description>
+    <Copyright>Copyright © SARAFF SOFTWARE 2026</Copyright>
+    <PackageId>Saraff.DjVu</PackageId>
+    <PackageTags>djvu;image;document</PackageTags>
+    <PackageLicenseExpression>GPL-2.0-or-later</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>Saraff.DjVu.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" Link="README.md" />
+    <None Include="..\..\COPYING" Pack="true" PackagePath="\" Link="COPYING" />
+    <None Include="buildTransitive\Saraff.DjVu.targets" Pack="true" PackagePath="buildTransitive\" />
+    <None Include="runtimes\**\native\*" Exclude="runtimes\**\native\.gitkeep" Pack="true" PackagePath="runtimes" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

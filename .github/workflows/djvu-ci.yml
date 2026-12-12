@@ -1,0 +1,102 @@
+name: DjVu CI
+
+on:
+  push:
+    branches: [master, main]
+    paths: ['Saraff.DjVu.NET/**', '.github/workflows/djvu-ci.yml']
+  pull_request:
+    paths: ['Saraff.DjVu.NET/**', '.github/workflows/djvu-ci.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: djvu-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: Saraff.DjVu.NET
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install DjVuLibre CLI tools
+        shell: pwsh
+        run: |
+          choco install djvu-libre --version=3.5.29.412 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'DjVuLibre installation failed.' }
+          $toolDir = @("${env:ProgramFiles(x86)}\DjVuLibre", "$env:ProgramFiles\DjVuLibre") |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_ 'cjb2.exe') } | Select-Object -First 1
+          if (!$toolDir) { throw 'DjVuLibre CLI directory not found.' }
+          "SARAFF_DJVU_TOOL_DIR=$toolDir" >> $env:GITHUB_ENV
+      - name: Test net10.0 and net48 (CLI required)
+        env:
+          SARAFF_DJVU_REQUIRE_CLI: '1'
+        run: dotnet test Saraff.DjVu.sln -c Release -p:ContinuousIntegrationBuild=true
+      - name: Verify the managed-only package (net10.0 and net48)
+        shell: pwsh
+        run: ./eng/verify-package.ps1 -Mode ManagedOnly -Version 0.1.0-ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: djvu-nuget-windows-managed
+          path: Saraff.DjVu.NET/artifacts/*.nupkg
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install the DjVuLibre runtime and CLI tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdjvulibre21 djvulibre-bin pkg-config cmake autoconf automake libtool
+      - name: Build native shim and stage the test asset
+        run: |
+          bash eng/build-native.sh linux-x64
+          mkdir -p tests/Saraff.DjVu.Tests/native/linux-x64
+          cp src/Saraff.DjVu/runtimes/linux-x64/native/libsaraff_djvu_shim.so tests/Saraff.DjVu.Tests/native/linux-x64/
+      - name: Test (native, shim and CLI required)
+        env:
+          SARAFF_DJVU_REQUIRE_NATIVE: '1'
+          SARAFF_DJVU_REQUIRE_CLI: '1'
+          SARAFF_DJVU_REQUIRE_SHIM: '1'
+        run: dotnet test Saraff.DjVu.sln -c Release -p:ContinuousIntegrationBuild=true
+      - name: Verify package and publish native smoke tests
+        shell: pwsh
+        run: ./eng/verify-package.ps1 -Mode Native -Version 0.1.0-ci -RuntimeSmokeOutput artifacts/consumers
+      - name: Run both consumers without the DjVuLibre development package
+        run: |
+          docker build --file eng/runtime-smoke.Dockerfile --tag saraff-djvu-runtime eng
+          docker run --rm --mount "type=bind,source=$PWD/artifacts/consumers,target=/consumers,readonly" \
+            saraff-djvu-runtime /consumers/net10.0/Consumer.dll '.NETCoreApp,Version=v10.0' Native
+          docker run --rm --mount "type=bind,source=$PWD/artifacts/consumers,target=/consumers,readonly" \
+            saraff-djvu-runtime /consumers/net8.0/Consumer.dll '.NETStandard,Version=v2.0' Native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: djvu-nuget-linux-native
+          path: |
+            Saraff.DjVu.NET/artifacts/*.nupkg
+            Saraff.DjVu.NET/native/Saraff.DjVu.Shim/build/linux-x64/Release/djvulibre_*.orig.tar.xz
+          if-no-files-found: error
+          retention-days: 7
+
+  native-stub:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the shim without DjVuLibre
+        run: |
+          cmake -S native/Saraff.DjVu.Shim -B native/Saraff.DjVu.Shim/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/Saraff.DjVu.Shim/build --config Release
