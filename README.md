@@ -451,7 +451,7 @@ workflow:
 ```powershell
 pwsh eng/verify-package.ps1 -Mode ManagedOnly
 pwsh eng/verify-package.ps1 -Mode Native
-pwsh eng/verify-package.ps1 -Mode Release -Version 0.1.0
+pwsh eng/verify-package.ps1 -Mode Release -Version 0.2.0
 ```
 
 The Windows shim uses the MSVC runtime, so Windows consumers need the Microsoft
@@ -460,10 +460,10 @@ Visual C++ 2015-2022 Redistributable (x64).
 ## Publishing to NuGet
 
 Releases are published by `.github/workflows/djvu-publish.yml`. Pushing a tag
-such as `v0.1.0` builds the `win-x64` and `linux-x64` native assets, runs the
-tests, packs one `Saraff.DjVu` package with symbols, verifies it in `Release`
-mode, and pushes it to nuget.org. A manual run accepts an explicit version and
-a `dry_run` switch.
+such as `v0.2.0` builds the `win-x64` and `linux-x64` native assets, runs the
+tests, packs the `Saraff.DjVu` and `Saraff.DjVu.Tiff` packages with symbols,
+verifies them in `Release` mode, and pushes them to nuget.org. A manual run
+accepts an explicit version and a `dry_run` switch.
 
 Windows native assets are built from the pinned
 [DjVuLibre x64 fork](https://github.com/majkimester/DjVuLibre) at commit
@@ -474,7 +474,8 @@ Publishing uses NuGet trusted publishing through GitHub OIDC:
 
 1. On nuget.org create a trusted publishing policy for this repository, the
    workflow file `djvu-publish.yml`, and the environment `release`; grant it
-   the scope needed to publish new packages for `Saraff.DjVu`.
+   the scope needed to publish new packages for `Saraff.DjVu` and
+   `Saraff.DjVu.Tiff`.
 2. Add a repository secret `NUGET_USER` with the nuget.org username of the
    policy creator (not the email address).
 3. Optionally protect the `release` environment with required reviewers.

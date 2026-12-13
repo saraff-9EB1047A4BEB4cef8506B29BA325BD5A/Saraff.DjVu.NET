@@ -5,7 +5,7 @@
     <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('Windows'))">netstandard2.0;net48;net10.0</TargetFrameworks>
     <RootNamespace>Saraff.DjVu</RootNamespace>
     <AssemblyName>Saraff.DjVu</AssemblyName>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Authors>SARAFF SOFTWARE</Authors>
     <Company>SARAFF SOFTWARE</Company>
     <Product>Saraff.DjVu.NET</Product>

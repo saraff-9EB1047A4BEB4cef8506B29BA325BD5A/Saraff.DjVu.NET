@@ -191,7 +191,7 @@ jobs:
             throw "Version '$version' is not a valid NuGet version."
           }
           "version=$version" >> $env:GITHUB_OUTPUT
-          Write-Output "Publishing Saraff.DjVu $version."
+          Write-Output "Publishing Saraff.DjVu and Saraff.DjVu.Tiff $version."
       - name: Install DjVuLibre CLI tools
         shell: pwsh
         run: |
@@ -213,7 +213,7 @@ jobs:
           SARAFF_DJVU_REQUIRE_CLI: '1'
           SARAFF_DJVU_REQUIRE_SHIM: '1'
         run: dotnet test Saraff.DjVu.sln -c Release -p:ContinuousIntegrationBuild=true
-      - name: Pack and verify the release package
+      - name: Pack and verify the release packages
         shell: pwsh
         run: ./eng/verify-package.ps1 -Mode Release -Version '${{ steps.version.outputs.version }}'
       - uses: actions/upload-artifact@v4

@@ -8,6 +8,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root "src/Saraff.DjVu/Saraff.DjVu.csproj"
+$tiffProject = Join-Path $root "src/Saraff.DjVu.Tiff/Saraff.DjVu.Tiff.csproj"
 $artifacts = Join-Path $root "artifacts"
 $onWindows = $env:OS -eq "Windows_NT"
 $architecture = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
@@ -20,6 +21,7 @@ $releaseNativeFiles = [ordered]@{
 $consumerMode = if ($Mode -eq "ManagedOnly") { "ManagedOnly" } else { "Native" }
 $temp = Join-Path ([System.IO.Path]::GetTempPath()) ("saraff-djvu-consumer-" + [guid]::NewGuid().ToString("N"))
 $packTemp = Join-Path ([System.IO.Path]::GetTempPath()) ("saraff-djvu-pack-" + [guid]::NewGuid().ToString("N"))
+$tiffPackTemp = Join-Path ([System.IO.Path]::GetTempPath()) ("saraff-djvu-tiff-pack-" + [guid]::NewGuid().ToString("N"))
 if ($RuntimeSmokeOutput -and ($onWindows -or $Mode -eq "ManagedOnly")) {
     throw "RuntimeSmokeOutput is only supported for Linux native and release verification."
 }
@@ -27,11 +29,15 @@ if ($RuntimeSmokeOutput) {
     $RuntimeSmokeOutput = [System.IO.Path]::GetFullPath($RuntimeSmokeOutput)
 }
 
-New-Item -ItemType Directory -Path $artifacts, $temp, $packTemp -Force | Out-Null
+New-Item -ItemType Directory -Path $artifacts, $temp, $packTemp, $tiffPackTemp -Force | Out-Null
 try {
     & dotnet pack $project -c $Configuration -o $artifacts --artifacts-path $packTemp `
         -p:Version=$Version -p:ContinuousIntegrationBuild=true
     if ($LASTEXITCODE -ne 0) { throw "dotnet pack failed." }
+
+    & dotnet pack $tiffProject -c $Configuration -o $artifacts --artifacts-path $tiffPackTemp `
+        -p:Version=$Version -p:ContinuousIntegrationBuild=true
+    if ($LASTEXITCODE -ne 0) { throw "dotnet pack of Saraff.DjVu.Tiff failed." }
 
     $package = Join-Path $artifacts "Saraff.DjVu.$Version.nupkg"
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -69,6 +75,45 @@ try {
     }
     finally { $archive.Dispose() }
 
+    $tiffPackage = Join-Path $artifacts "Saraff.DjVu.Tiff.$Version.nupkg"
+    $tiffArchive = [System.IO.Compression.ZipFile]::OpenRead($tiffPackage)
+    try {
+        $tiffEntries = @($tiffArchive.Entries | ForEach-Object { $_.FullName })
+        $tiffRequired = @("lib/netstandard2.0/Saraff.DjVu.Tiff.dll", `
+            "lib/net10.0/Saraff.DjVu.Tiff.dll", "COPYING", "README.md")
+        if ($onWindows) { $tiffRequired += "lib/net48/Saraff.DjVu.Tiff.dll" }
+        foreach ($entry in $tiffRequired) {
+            if ($tiffEntries -cnotcontains $entry) { throw "Saraff.DjVu.Tiff package is missing '$entry'." }
+        }
+        if ($tiffEntries -match '\.gitkeep$') { throw "Saraff.DjVu.Tiff package contains .gitkeep files." }
+        $tiffNuspecStream = $tiffArchive.GetEntry("Saraff.DjVu.Tiff.nuspec").Open()
+        try {
+            $tiffNuspec = New-Object System.Xml.XmlDocument
+            $tiffNuspec.Load($tiffNuspecStream)
+            $tiffLicense = $tiffNuspec.SelectSingleNode("//*[local-name()='license']")
+            if (!$tiffLicense -or $tiffLicense.GetAttribute("type") -cne "expression" -or `
+                $tiffLicense.InnerText -cne "GPL-2.0-or-later") {
+                throw "Unexpected Saraff.DjVu.Tiff NuGet license metadata."
+            }
+            $tiffDependencies = @($tiffNuspec.SelectNodes("//*[local-name()='dependency']"))
+            $expectedDependencies = [ordered]@{
+                "Saraff.DjVu" = $Version
+                "Saraff.Tiff" = "2.3.0"
+                "Saraff.Tiff.Compression.Ccitt" = "2.2.0"
+            }
+            foreach ($dependencyId in $expectedDependencies.Keys) {
+                $dependency = $tiffDependencies |
+                    Where-Object { $_.GetAttribute("id") -ceq $dependencyId } | Select-Object -First 1
+                if (!$dependency) { throw "Saraff.DjVu.Tiff package is missing the '$dependencyId' dependency." }
+                if ($dependency.GetAttribute("version") -notmatch [regex]::Escape($expectedDependencies[$dependencyId])) {
+                    throw "Unexpected '$dependencyId' dependency version '$($dependency.GetAttribute("version"))'."
+                }
+            }
+        }
+        finally { $tiffNuspecStream.Dispose() }
+    }
+    finally { $tiffArchive.Dispose() }
+
     # net8.0 is a .NET executable TFM that selects this package's netstandard2.0 asset.
     $frameworks = if ($onWindows) { "net10.0;net48" } else { "net10.0;net8.0" }
     $projectFile = Join-Path $temp "Consumer.csproj"
@@ -86,6 +131,7 @@ try {
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Saraff.DjVu" Version="[$Version]" />
+    <PackageReference Include="Saraff.DjVu.Tiff" Version="[$Version]" />
   </ItemGroup>
 </Project>
 "@
@@ -99,7 +145,7 @@ try {
     <add key="nuget" value="https://api.nuget.org/v3/index.json" />
   </packageSources>
   <packageSourceMapping>
-    <packageSource key="local"><package pattern="Saraff.DjVu" /></packageSource>
+    <packageSource key="local"><package pattern="Saraff.DjVu" /><package pattern="Saraff.DjVu.Tiff" /></packageSource>
     <packageSource key="nuget"><package pattern="*" /></packageSource>
   </packageSourceMapping>
 </configuration>
@@ -111,6 +157,9 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.Versioning;
 using Saraff.DjVu;
+
+_ = typeof(Saraff.DjVu.Tiff.DjVuToTiffOptions);
+_ = typeof(Saraff.DjVu.Tiff.TiffToDjVuOptions);
 
 var framework = typeof(DjVuDocument).Assembly.GetCustomAttribute<TargetFrameworkAttribute>().FrameworkName;
 if (framework != args[0]) {
@@ -179,7 +228,7 @@ Console.WriteLine("OK " + framework + " " + args[1]);
     if ($RuntimeSmokeOutput) {
         Write-Output "Verified package and published consumers to '$RuntimeSmokeOutput'; runtime execution is deferred."
     } else {
-        Write-Output "Package verification succeeded ($Mode): $package"
+        Write-Output "Package verification succeeded ($Mode): $package, $tiffPackage"
     }
 }
-finally { Remove-Item -LiteralPath $temp, $packTemp -Recurse -Force -ErrorAction SilentlyContinue }
+finally { Remove-Item -LiteralPath $temp, $packTemp, $tiffPackTemp -Recurse -Force -ErrorAction SilentlyContinue }

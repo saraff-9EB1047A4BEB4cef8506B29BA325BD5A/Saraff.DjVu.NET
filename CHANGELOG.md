@@ -4,33 +4,7 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
-### Fixed
-
-- Bundled edits now rebuild `DIRM` from the original records, preserving page
-  identifiers, names, titles, order, and thumbnail entries; adding an outline or
-  editing OCR no longer leaves stale page offsets.
-- Page-indexed annotation and metadata writes are page-local, validate the page
-  index first, and no longer rewrite inherited shared `FORM:DJVI` annotations.
-  `SetLinks` preserves unrelated annotations and metadata on both backends.
-- Indirect document publication stages all components and validates the
-  manifest before replacing the index; external shared edits restore the
-  original sidecar when the index update fails.
-- Linux CLI arguments use `ProcessStartInfo.ArgumentList`/runtime-compatible quoting,
-  Linux resolves the versioned `libdjvulibre.so.21` SONAME, and the Linux shim
-  build uses pinned DjVuLibre source with private headers, including autotools
-  regeneration when the archive does not ship `configure`.
-- Native session creation and disposal share one lock; metadata no longer frees
-  a DjVuLibre-allocated array with the CRT, and expression trees are released
-  after copying.
-- Stream-backed native rendering stages only the parsed document range and
-  supports embedded documents at odd offsets.
-- DjVu hidden-text parsing accepts nested OCR zones, preserves leaf strings,
-  and serializes `xmax`/`ymax` correctly.
-- Native `Lossless` encoding ignores cleaning and loss levels, encoder options
-  are no longer mutated, and bitmap encoders honor pre-cancellation.
-- Bundled page order follows `DIRM` records rather than physical form order.
-- NuGet verification requires the expected native files, runs a native
-  encode/render round-trip, and separates managed-only from native packaging.
+## [0.2.0] - 2026-12-13
 
 ### Added
 
@@ -65,6 +39,42 @@ All notable changes to this project are documented in this file.
   - bridge quality infrastructure: net10.0/net48 test targets, deterministic
     fuzz smoke tests, optional external-tool interop tests, and
     BenchmarkDotNet TIFF↔DjVu benchmarks.
+- NuGet publishing of both `Saraff.DjVu` and `Saraff.DjVu.Tiff` packages,
+  with package verification extended to the bridge package and a consumer
+  compile check for both packages.
+
+## [0.1.0] - 2026-12-12
+
+### Fixed
+
+- Bundled edits now rebuild `DIRM` from the original records, preserving page
+  identifiers, names, titles, order, and thumbnail entries; adding an outline or
+  editing OCR no longer leaves stale page offsets.
+- Page-indexed annotation and metadata writes are page-local, validate the page
+  index first, and no longer rewrite inherited shared `FORM:DJVI` annotations.
+  `SetLinks` preserves unrelated annotations and metadata on both backends.
+- Indirect document publication stages all components and validates the
+  manifest before replacing the index; external shared edits restore the
+  original sidecar when the index update fails.
+- Linux CLI arguments use `ProcessStartInfo.ArgumentList`/runtime-compatible quoting,
+  Linux resolves the versioned `libdjvulibre.so.21` SONAME, and the Linux shim
+  build uses pinned DjVuLibre source with private headers, including autotools
+  regeneration when the archive does not ship `configure`.
+- Native session creation and disposal share one lock; metadata no longer frees
+  a DjVuLibre-allocated array with the CRT, and expression trees are released
+  after copying.
+- Stream-backed native rendering stages only the parsed document range and
+  supports embedded documents at odd offsets.
+- DjVu hidden-text parsing accepts nested OCR zones, preserves leaf strings,
+  and serializes `xmax`/`ymax` correctly.
+- Native `Lossless` encoding ignores cleaning and loss levels, encoder options
+  are no longer mutated, and bitmap encoders honor pre-cancellation.
+- Bundled page order follows `DIRM` records rather than physical form order.
+- NuGet verification requires the expected native files, runs a native
+  encode/render round-trip, and separates managed-only from native packaging.
+
+### Added
+
 - NuGet publishing workflow with tag-driven versioning, pinned `win-x64` and
   `linux-x64` native asset builds, `Release` package verification, symbol
   packages, and OIDC trusted publishing (`NUGET_USER`).
