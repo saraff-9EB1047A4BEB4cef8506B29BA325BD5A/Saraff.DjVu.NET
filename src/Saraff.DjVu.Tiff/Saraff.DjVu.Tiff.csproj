@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
+    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('Windows'))">netstandard2.0;net48;net10.0</TargetFrameworks>
+    <RootNamespace>Saraff.DjVu.Tiff</RootNamespace>
+    <AssemblyName>Saraff.DjVu.Tiff</AssemblyName>
+    <Version>0.1.0</Version>
+    <Authors>SARAFF SOFTWARE</Authors>
+    <Company>SARAFF SOFTWARE</Company>
+    <Product>Saraff.DjVu.NET</Product>
+    <Title>Saraff.DjVu.NET TIFF bridge</Title>
+    <Description>TIFF to DjVu and DjVu to TIFF conversion bridge.</Description>
+    <Copyright>Copyright © SARAFF SOFTWARE 2026</Copyright>
+    <PackageId>Saraff.DjVu.Tiff</PackageId>
+    <PackageTags>djvu;tiff;image;document</PackageTags>
+    <PackageLicenseExpression>GPL-2.0-or-later</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.DjVu.NET</PackageProjectUrl>
+    <PackageReleaseNotes>See https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.DjVu.NET/blob/master/CHANGELOG.md</PackageReleaseNotes>
+    <RepositoryUrl>https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.DjVu.NET</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Saraff.Tiff" Version="2.3.0" />
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.405" PrivateAssets="all" />
+    <PackageReference Include="Saraff.Tiff.Compression.Ccitt" Version="2.2.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0' or '$(TargetFramework)' == 'net48'">
+    <PackageReference Include="System.Text.Json" Version="8.0.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Saraff.DjVu\Saraff.DjVu.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>Saraff.DjVu.Tiff.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\COPYING" Pack="true" PackagePath="\" Link="COPYING" />
+  </ItemGroup>
+
+</Project>

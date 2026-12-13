@@ -153,6 +153,10 @@ namespace Saraff.DjVu {
                 MaxDecodedBytes = settings.MaxDecodedBytes,
                 MaxDepth = settings.MaxDepth,
                 MaxPages = settings.MaxPages,
+                IndirectRoot = settings.IndirectRoot,
+                MaxIndirectFiles = settings.MaxIndirectFiles,
+                MaxIndirectBytes = settings.MaxIndirectBytes,
+                AllowReparsePoints = settings.AllowReparsePoints,
                 NativeTimeout = settings.NativeTimeout
             };
 
@@ -214,6 +218,10 @@ namespace Saraff.DjVu {
                             "Indirect DjVu documents require a file path so that INCL files can be resolved.");
                     }
 
+                    string validatedPath = DjVuIndirectPathPolicy.ValidateIndirectDocument(
+                        sourcePath,
+                        settings,
+                        true);
                     var indirectPages = new List<IReadOnlyList<DjVuChunkNode>>();
                     var indirectDocument = new DjVuDocument(
                         stream,
@@ -221,7 +229,7 @@ namespace Saraff.DjVu {
                         header,
                         root,
                         indirectPages,
-                        sourcePath,
+                        validatedPath,
                         ownsStream,
                         true);
                     try {

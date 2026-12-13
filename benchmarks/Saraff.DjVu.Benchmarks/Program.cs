@@ -8,7 +8,7 @@ namespace Saraff.DjVu.Benchmarks {
     public static class Program {
 
         public static void Main(string[] args) {
-            BenchmarkRunner.Run<IffBenchmarks>(args: args);
+            BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
         }
     }
 }

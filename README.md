@@ -91,7 +91,13 @@ Phases 0–5 are implemented:
   C++ shim with JB2, IW44, and palette encoders;
 - single GPL package with `runtimes/<rid>/native` assets, `buildTransitive`
   copy targets for `net48`, native build scripts, and an end-to-end package
-  verification script.
+  verification script;
+- standalone `Saraff.DjVu.Tiff` bridge package for TIFF ↔ DjVu conversion,
+  including multipage bundled documents, DPI/orientation/inversion mapping,
+  CCITT RLE/G3/G4 through `Saraff.Tiff.Compression.Ccitt`, 16-bit/palette/
+  CMYK/YCbCr input, strips/tiles, planar RGB, memory-safe multipage output,
+  metadata/sidecar, indirect output, and core `INCL`/reparse path checks. See
+  [`docs/tiff-djvu-bridge-plan.md`](docs/tiff-djvu-bridge-plan.md).
 
 All planned reader/writer features are implemented. Possible future work:
 additional object-model helpers and non-native fallbacks for unusual DjVu

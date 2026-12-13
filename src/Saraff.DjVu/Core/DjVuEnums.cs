@@ -73,8 +73,8 @@ namespace Saraff.DjVu {
         /// </summary>
         None = 0,
         /// <summary>
-        /// <para>Rotation by 90 degrees clockwise.</para>
-        /// <para>Поворот на 90 градусов по часовой стрелке.</para>
+        /// <para>Rotation by 90 degrees counter-clockwise.</para>
+        /// <para>Поворот на 90 градусов против часовой стрелки.</para>
         /// </summary>
         Rotate90 = 1,
         /// <summary>
@@ -83,8 +83,8 @@ namespace Saraff.DjVu {
         /// </summary>
         Rotate180 = 2,
         /// <summary>
-        /// <para>Rotation by 270 degrees clockwise.</para>
-        /// <para>Поворот на 270 градусов по часовой стрелке.</para>
+        /// <para>Rotation by 270 degrees counter-clockwise (equivalent to 90 degrees clockwise).</para>
+        /// <para>Поворот на 270 градусов против часовой стрелки (эквивалентно 90 градусам по часовой стрелке).</para>
         /// </summary>
         Rotate270 = 3
     }

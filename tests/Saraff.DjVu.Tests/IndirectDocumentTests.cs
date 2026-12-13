@@ -43,6 +43,33 @@ namespace Saraff.DjVu.Tests {
             }
         }
 
+        [SkippableFact]
+        public void OpensIndirectDocumentInsideConfiguredRoot() {
+            NativeTestEnvironment.Require();
+
+            string path = NativeTestEnvironment.Asset("indirect/document.djvu");
+            using (DjVuDocument document = DjVuDocument.Open(path, new DjVuReaderOptions {
+                IndirectRoot = Path.GetDirectoryName(path)
+            })) {
+                Assert.True(document.IsIndirect);
+                Assert.Equal(2, document.PageCount);
+            }
+        }
+
+        [Fact]
+        public void RejectsIndirectDocumentOutsideConfiguredRoot() {
+            string path = NativeTestEnvironment.Asset("indirect/document.djvu");
+            string root = Path.Combine(Path.GetTempPath(), "saraff-djvu-root-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try {
+                Assert.Throws<ArgumentException>(() => DjVuDocument.Open(path, new DjVuReaderOptions {
+                    IndirectRoot = root
+                }));
+            } finally {
+                Directory.Delete(root, true);
+            }
+        }
+
         [Fact]
         public void StreamIndirectDocumentIsRejected() {
             string path = NativeTestEnvironment.Asset("indirect/document.djvu");

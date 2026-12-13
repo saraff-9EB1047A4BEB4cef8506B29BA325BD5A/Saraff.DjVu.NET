@@ -592,10 +592,11 @@ Windows/Linux; требования GPL-2.0-or-later соблюдены.
 
 - `Saraff.DjVu.Tiff` (опционально, отдельный **GPL-2.0-or-later** пакет):
   мост TIFF↔DjVu, ссылается на `Saraff.Tiff` (LGPL) и `Saraff.DjVu` (GPL).
+  Детальный план: [tiff-djvu-bridge-plan.md](tiff-djvu-bridge-plan.md).
   Позволяет:
   - читать TIFF (bilevel/8-bit/RGB) и кодировать в DjVu;
-  - рендерить DjVu-страницу и писать TIFF (uncompressed/LZW/Deflate; CCITT G4 —
-    после появления G4 в `Saraff.Tiff`);
+  - рендерить DjVu-страницу и писать TIFF (uncompressed/LZW/Deflate/CCITT G4
+    через `Saraff.Tiff.Compression.Ccitt`);
   - сопоставлять многостраничность TIFF IFD ↔ DjVu `DJVM`.
   Не входит в обязательный объём. Из-за GPL-зависимости не может находиться
   в LGPL-репозитории `Saraff.Tiff` и должен жить в отдельном GPL-проекте.

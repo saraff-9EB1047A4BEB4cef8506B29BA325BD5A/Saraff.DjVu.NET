@@ -97,6 +97,7 @@ namespace Saraff.DjVu {
                 bitmap.Width,
                 bitmap.Height,
                 dpi,
+                options.Rotation,
                 new[] {
                     Chunk(DjVuChunkIds.Sjbz, sjbz)
                 });
@@ -137,7 +138,7 @@ namespace Saraff.DjVu {
             foreach (byte[] chunk in background) {
                 chunks.Add(Chunk(DjVuChunkIds.Bg44, chunk));
             }
-            byte[] page = AssemblePage(photo.Width, photo.Height, dpi, chunks);
+            byte[] page = AssemblePage(photo.Width, photo.Height, dpi, options.Rotation, chunks);
             options.CancellationToken.ThrowIfCancellationRequested();
             return page;
         }
@@ -183,7 +184,7 @@ namespace Saraff.DjVu {
                         IReadOnlyList<KeyValuePair<string, byte[]>> nativeChunks =
                             this._native.EncodePalette(photo, dpi, options.PaletteColors);
                         options.CancellationToken.ThrowIfCancellationRequested();
-                        byte[] page = AssemblePage(photo.Width, photo.Height, dpi, nativeChunks);
+                        byte[] page = AssemblePage(photo.Width, photo.Height, dpi, options.Rotation, nativeChunks);
                         options.CancellationToken.ThrowIfCancellationRequested();
                         return page;
                     } catch (OperationCanceledException) {
@@ -226,7 +227,7 @@ namespace Saraff.DjVu {
                     exception);
             }
             options.CancellationToken.ThrowIfCancellationRequested();
-            byte[] cliPage = AssemblePage(photo.Width, photo.Height, dpi, chunks);
+            byte[] cliPage = AssemblePage(photo.Width, photo.Height, dpi, options.Rotation, chunks);
             options.CancellationToken.ThrowIfCancellationRequested();
             return cliPage;
         }
@@ -301,7 +302,7 @@ namespace Saraff.DjVu {
                 chunks.Add(Chunk(DjVuChunkIds.Fg44, chunk));
             }
 
-            byte[] page = AssemblePage(backgroundPhoto.Width, backgroundPhoto.Height, dpi, chunks);
+            byte[] page = AssemblePage(backgroundPhoto.Width, backgroundPhoto.Height, dpi, options.Rotation, chunks);
             options.CancellationToken.ThrowIfCancellationRequested();
             return page;
         }
@@ -1186,6 +1187,490 @@ namespace Saraff.DjVu {
         }
 
         /// <summary>
+        /// <para>Writes a bundled multi-page document from encoded single-page files without loading all pages into memory.</para>
+        /// <para>Writes the result from position zero and truncates any existing content in the target stream.</para>
+        /// <para>Записывает объединенный многостраничный документ из закодированных одностраничных файлов без загрузки всех страниц в память.</para>
+        /// <para>Записывает результат с позиции ноль и усекает существующее содержимое целевого потока.</para>
+        /// </summary>
+        /// <param name="pageFiles">
+        /// <para>The paths of encoded single-page FORM:DJVU files. Every file must contain exactly one page and must not reference external INCL components.</para>
+        /// <para>Пути закодированных одностраничных файлов FORM:DJVU. Каждый файл должен содержать ровно одну страницу и не ссылаться на внешние компоненты INCL.</para>
+        /// </param>
+        /// <param name="output">
+        /// <para>The writable and seekable target stream. The stream is truncated and written from position zero, and it is left open.</para>
+        /// <para>Целевой поток, доступный для записи и поиска. Поток усекается и записывается с позиции ноль, а затем остается открытым.</para>
+        /// </param>
+        /// <param name="options">
+        /// <para>The encoding options, or <see langword="null"/> to use the defaults.</para>
+        /// <para>Параметры кодирования или <see langword="null"/> для использования значений по умолчанию.</para>
+        /// </param>
+        public void EncodeDocumentToStream(
+            IEnumerable<string> pageFiles,
+            Stream output,
+            DjVuEncodeOptions? options = null) {
+
+            if (pageFiles == null) {
+                throw new ArgumentNullException(nameof(pageFiles));
+            }
+            if (output == null) {
+                throw new ArgumentNullException(nameof(output));
+            }
+            if (!output.CanWrite) {
+                throw new ArgumentException("The output stream must be writable.", nameof(output));
+            }
+            if (!output.CanSeek) {
+                throw new ArgumentException("The output stream must be seekable.", nameof(output));
+            }
+
+            options ??= new DjVuEncodeOptions();
+            options.CancellationToken.ThrowIfCancellationRequested();
+
+            List<PageFileInfo> pages = this.ValidatePageFiles(pageFiles, options);
+            if (pages.Count == 1) {
+                output.SetLength(0);
+                output.Position = 0;
+                this.CopySinglePage(pages[0], output, options);
+                return;
+            }
+
+            var sizes = new List<int>(pages.Count);
+            foreach (PageFileInfo page in pages) {
+                if (page.DataSize > 0xFFFFFF) {
+                    throw new DjVuLimitExceededException(
+                        $"The page file '{page.Path}' is too large for a bundled DIRM entry.");
+                }
+                sizes.Add((int)page.DataSize);
+            }
+
+            if (this._options.BackendPreference != DjVuBackendPreference.Cli) {
+                if (this._native.IsAvailable) {
+                    try {
+                        byte[] directoryData = this._native.EncodeDirm(sizes, true, "page");
+                        output.SetLength(0);
+                        output.Position = 0;
+                        this.WriteBundledStream(pages, directoryData, output, options);
+                        return;
+                    } catch (OperationCanceledException) {
+                        throw;
+                    } catch (Exception exception) when (
+                        exception is DjVuException || exception is TimeoutException) {
+                        if (!this._options.AllowCliFallback) {
+                            throw;
+                        }
+                    }
+                } else if (!this._options.AllowCliFallback
+                    && this._options.BackendPreference == DjVuBackendPreference.Native) {
+                    throw new DjVuBackendUnavailableException(
+                        "The native DjVu shim directory encoder is not available.");
+                }
+            }
+
+            this.WriteBundledStreamWithCli(pages, output, options);
+        }
+
+        private List<PageFileInfo> ValidatePageFiles(
+            IEnumerable<string> pageFiles,
+            DjVuEncodeOptions options) {
+
+            var pages = new List<PageFileInfo>();
+            foreach (string? fileName in pageFiles) {
+                options.CancellationToken.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(fileName)) {
+                    throw new ArgumentException("A page file path cannot be empty.", nameof(pageFiles));
+                }
+
+                string path = Path.GetFullPath(fileName!);
+                if (!File.Exists(path)) {
+                    throw new FileNotFoundException("The encoded page file was not found.", path);
+                }
+                if (pages.Count >= ushort.MaxValue) {
+                    throw new DjVuLimitExceededException(
+                        $"A bundled document cannot contain more than {ushort.MaxValue} pages.");
+                }
+
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (DjVuReader reader = DjVuReader.Create(stream, new DjVuReaderOptions { LeaveOpen = true })) {
+                    DjVuHeader header = reader.ReadHeader();
+                    if (header.DocumentType != DjVuDocumentType.SinglePage
+                        || !string.Equals(header.FormType, DjVuChunkIds.FormDjVu, StringComparison.Ordinal)) {
+                        throw new ArgumentException(
+                            $"The page file '{path}' must be a single-page FORM:DJVU document.",
+                            nameof(pageFiles));
+                    }
+
+                    DjVuChunk? chunk;
+                    while ((chunk = reader.ReadChunk()) != null) {
+                        options.CancellationToken.ThrowIfCancellationRequested();
+                        if (!chunk.IsForm && string.Equals(chunk.Id, DjVuChunkIds.Incl, StringComparison.Ordinal)) {
+                            throw new ArgumentException(
+                                $"The page file '{path}' references an external INCL component.",
+                                nameof(pageFiles));
+                        }
+                        if (chunk.IsForm
+                            && string.Equals(chunk.FormType, DjVuChunkIds.FormDjVm, StringComparison.Ordinal)) {
+                            throw new ArgumentException(
+                                $"The page file '{path}' contains a nested bundled document.",
+                                nameof(pageFiles));
+                        }
+                    }
+
+                    long formOffset = header.DataOffset - 12;
+                    long formLength = (long)header.Length + 8;
+                    long sourceLength = header.EndOffset - header.StartOffset;
+                    long dataSize = sourceLength - (header.HasMagic ? 4 : 0);
+                    if (formOffset < 0 || formLength < 4
+                        || formOffset + formLength > stream.Length
+                        || dataSize <= 0 || dataSize > uint.MaxValue) {
+                        throw new DjVuFormatException($"The page file '{path}' has an invalid FORM layout.");
+                    }
+
+                    pages.Add(new PageFileInfo(
+                        path,
+                        formOffset,
+                        formLength,
+                        header.StartOffset,
+                        sourceLength,
+                        dataSize));
+                }
+            }
+
+            if (pages.Count == 0) {
+                throw new ArgumentException("At least one page is required.", nameof(pageFiles));
+            }
+            return pages;
+        }
+
+        private void CopySinglePage(PageFileInfo page, Stream output, DjVuEncodeOptions options) {
+            options.CancellationToken.ThrowIfCancellationRequested();
+            using (var input = new FileStream(page.Path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                input.Position = page.SourceStart;
+                CopyRange(input, output, page.SourceLength, options.CancellationToken);
+            }
+            output.Flush();
+        }
+
+        private void WriteBundledStream(
+            IReadOnlyList<PageFileInfo> pages,
+            byte[] directoryData,
+            Stream output,
+            DjVuEncodeOptions options) {
+
+            if (output.Position != 0) {
+                throw new NotSupportedException(
+                    "The bundled encoder requires the output stream position to be zero.");
+            }
+            if (directoryData.Length < 3
+                || (directoryData[0] & 0x7F) != 1
+                || (directoryData[0] & 0x80) == 0) {
+                throw new DjVuFormatException("The native DIRM encoder returned an invalid bundled directory.");
+            }
+            int directoryCount = (directoryData[1] << 8) | directoryData[2];
+            if (directoryCount != pages.Count || directoryData.Length < 3 + pages.Count * 4) {
+                throw new DjVuFormatException("The native DIRM encoder returned an unexpected page count.");
+            }
+
+            using (DjVuWriter writer = DjVuWriter.Create(output, new DjVuWriterOptions { LeaveOpen = true })) {
+                writer.WriteHeader(DjVuChunkIds.FormDjVm);
+                long directoryOffset = output.Position + 8;
+                writer.WriteChunk(DjVuChunkIds.Dirm, directoryData);
+
+                var offsets = new List<long>(pages.Count);
+                foreach (PageFileInfo page in pages) {
+                    options.CancellationToken.ThrowIfCancellationRequested();
+                    offsets.Add(output.Position);
+                    using (var input = new FileStream(page.Path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                        input.Position = page.FormOffset;
+                        CopyRange(input, output, page.FormLength, options.CancellationToken);
+                    }
+                    if ((page.FormLength & 1) != 0) {
+                        output.WriteByte(0);
+                    }
+                }
+
+                writer.Complete();
+                long end = output.Position;
+                PatchDirectoryOffsets(output, directoryOffset, offsets);
+                output.Position = end;
+            }
+            output.Flush();
+        }
+
+        private void WriteBundledStreamWithCli(
+            IReadOnlyList<PageFileInfo> pages,
+            Stream output,
+            DjVuEncodeOptions options) {
+
+            string? tool = this._options.Cli.ResolveDjvm();
+            if (tool == null) {
+                throw new DjVuBackendUnavailableException(
+                    "The djvm tool is not available. Install DjVuLibre or configure its directory.");
+            }
+
+            string root = string.IsNullOrEmpty(this._options.Cli.TempDirectory)
+                ? Path.GetTempPath()
+                : this._options.Cli.TempDirectory!;
+            string directory = Path.Combine(
+                root,
+                "saraff-djvu-" + Guid.NewGuid().ToString("N"));
+            string file = Path.Combine(directory, "document.djvu");
+
+            Directory.CreateDirectory(directory);
+            try {
+                var pagePaths = new List<string>(pages.Count);
+                foreach (PageFileInfo page in pages) {
+                    pagePaths.Add(page.Path);
+                }
+
+                int batchSize = ResolveDjvmBatchSize(tool, file, pagePaths, null);
+                if (batchSize >= pagePaths.Count) {
+                    RunDjvmCreate(tool, file, pagePaths, 0, pagePaths.Count, null, options);
+                } else {
+                    var chunks = new List<string>();
+                    try {
+                        for (int start = 0; start < pagePaths.Count; start += batchSize) {
+                            string chunk = Path.Combine(
+                                directory,
+                                "chunk" + chunks.Count.ToString("D4", CultureInfo.InvariantCulture) + ".djvu");
+                            RunDjvmCreate(
+                                tool,
+                                chunk,
+                                pagePaths,
+                                start,
+                                Math.Min(batchSize, pagePaths.Count - start),
+                                null,
+                                options);
+                            chunks.Add(chunk);
+                        }
+
+                        File.Move(chunks[0], file);
+                        chunks[0] = file;
+                        for (int i = 1; i < chunks.Count; i++) {
+                            RunDjvmInsert(tool, file, chunks[i], null, options);
+                        }
+                    } finally {
+                        foreach (string chunk in chunks) {
+                            if (!string.Equals(chunk, file, StringComparison.Ordinal)) {
+                                TryDeleteFile(chunk);
+                            }
+                        }
+                    }
+                }
+                if (!File.Exists(file)) {
+                    throw new DjVuEncodingException("djvm did not produce an output file.");
+                }
+
+                output.SetLength(0);
+                output.Position = 0;
+                using (var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                    CopyRange(input, output, input.Length, options.CancellationToken);
+                }
+                output.Flush();
+            } finally {
+                try {
+                    Directory.Delete(directory, true);
+                } catch (IOException) {
+                } catch (UnauthorizedAccessException) {
+                }
+            }
+        }
+
+        private static int ResolveDjvmBatchSize(
+            string tool,
+            string output,
+            IReadOnlyList<string> fileNames,
+            string? workingDirectory) {
+
+            int limit = Path.DirectorySeparatorChar == '\\' ? 30_000 : 1_000_000;
+            long length = tool.Length + output.Length + 32 + (workingDirectory?.Length ?? 0);
+            int count = 0;
+            foreach (string fileName in fileNames) {
+                long addition = fileName.Length + 3;
+                if (length + addition > limit) {
+                    break;
+                }
+                length += addition;
+                count++;
+            }
+            return Math.Max(1, count);
+        }
+
+        private static void RunDjvmCreate(
+            string tool,
+            string output,
+            IReadOnlyList<string> fileNames,
+            int start,
+            int count,
+            string? workingDirectory,
+            DjVuEncodeOptions options) {
+
+            var arguments = new List<string>(count + 2) { "-create", output };
+            for (int i = start; i < start + count; i++) {
+                options.CancellationToken.ThrowIfCancellationRequested();
+                arguments.Add(fileNames[i]);
+            }
+            ProcessResult result = ProcessRunner.Run(
+                tool,
+                arguments,
+                options.Timeout,
+                options.CancellationToken,
+                workingDirectory);
+            if (result.ExitCode != 0) {
+                throw new DjVuEncodingException(
+                    $"djvm failed with exit code {result.ExitCode}: {Trim(result.StandardError)}");
+            }
+        }
+
+        private static void RunDjvmInsert(
+            string tool,
+            string output,
+            string input,
+            string? workingDirectory,
+            DjVuEncodeOptions options) {
+
+            options.CancellationToken.ThrowIfCancellationRequested();
+            ProcessResult result = ProcessRunner.Run(
+                tool,
+                new[] { "-insert", output, input },
+                options.Timeout,
+                options.CancellationToken,
+                workingDirectory);
+            if (result.ExitCode != 0) {
+                throw new DjVuEncodingException(
+                    $"djvm failed with exit code {result.ExitCode}: {Trim(result.StandardError)}");
+            }
+        }
+
+        private static void CreateCliBundle(
+            string tool,
+            string directory,
+            string bundleName,
+            IReadOnlyList<string> pageNames,
+            DjVuEncodeOptions options) {
+
+            int batchSize = ResolveDjvmBatchSize(tool, bundleName, pageNames, directory);
+            if (batchSize >= pageNames.Count) {
+                RunDjvmCreate(tool, bundleName, pageNames, 0, pageNames.Count, directory, options);
+                return;
+            }
+
+            string bundlePath = Path.Combine(directory, bundleName);
+            var chunks = new List<string>();
+            try {
+                for (int start = 0; start < pageNames.Count; start += batchSize) {
+                    string chunk = "chunk" + chunks.Count.ToString("D4", CultureInfo.InvariantCulture) + ".djvu";
+                    RunDjvmCreate(
+                        tool,
+                        chunk,
+                        pageNames,
+                        start,
+                        Math.Min(batchSize, pageNames.Count - start),
+                        directory,
+                        options);
+                    chunks.Add(chunk);
+                }
+
+                File.Move(Path.Combine(directory, chunks[0]), bundlePath);
+                chunks[0] = bundleName;
+                for (int i = 1; i < chunks.Count; i++) {
+                    RunDjvmInsert(tool, bundleName, chunks[i], directory, options);
+                }
+            } finally {
+                foreach (string chunk in chunks) {
+                    if (!string.Equals(chunk, bundleName, StringComparison.Ordinal)) {
+                        TryDeleteFile(Path.Combine(directory, chunk));
+                    }
+                }
+            }
+        }
+
+        private static void TryDeleteFile(string path) {
+            try {
+                File.Delete(path);
+            } catch (IOException) {
+            } catch (UnauthorizedAccessException) {
+            }
+        }
+
+        private static void PatchDirectoryOffsets(
+            Stream output,
+            long directoryOffset,
+            IReadOnlyList<long> pageOffsets) {
+
+            if (pageOffsets.Count == 0) {
+                return;
+            }
+
+            long end = output.Position;
+            try {
+                var buffer = new byte[4];
+                for (int i = 0; i < pageOffsets.Count; i++) {
+                    if (pageOffsets[i] < 0 || pageOffsets[i] > uint.MaxValue) {
+                        throw new DjVuLimitExceededException("The bundled document is too large.");
+                    }
+                    uint value = (uint)pageOffsets[i];
+                    buffer[0] = (byte)(value >> 24);
+                    buffer[1] = (byte)(value >> 16);
+                    buffer[2] = (byte)(value >> 8);
+                    buffer[3] = (byte)value;
+                    output.Position = directoryOffset + 3 + i * 4;
+                    output.Write(buffer, 0, buffer.Length);
+                }
+            } finally {
+                output.Position = end;
+            }
+        }
+
+        private static void CopyRange(
+            Stream input,
+            Stream output,
+            long count,
+            System.Threading.CancellationToken cancellationToken) {
+
+            var buffer = new byte[81920];
+            long remaining = count;
+            while (remaining > 0) {
+                cancellationToken.ThrowIfCancellationRequested();
+                int read = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                if (read <= 0) {
+                    throw new DjVuFormatException("Unexpected end of the encoded page file.");
+                }
+                output.Write(buffer, 0, read);
+                remaining -= read;
+            }
+        }
+
+        private sealed class PageFileInfo {
+
+            public PageFileInfo(
+                string path,
+                long formOffset,
+                long formLength,
+                long sourceStart,
+                long sourceLength,
+                long dataSize) {
+
+                this.Path = path;
+                this.FormOffset = formOffset;
+                this.FormLength = formLength;
+                this.SourceStart = sourceStart;
+                this.SourceLength = sourceLength;
+                this.DataSize = dataSize;
+            }
+
+            public string Path { get; }
+
+            public long FormOffset { get; }
+
+            public long FormLength { get; }
+
+            public long SourceStart { get; }
+
+            public long SourceLength { get; }
+
+            public long DataSize { get; }
+        }
+
+        /// <summary>
         /// <para>Sets the annotations in the external shared annotation component of an indirect document.</para>
         /// <para>Задает аннотации во внешнем общем компоненте аннотаций косвенного документа.</para>
         /// </summary>
@@ -1637,18 +2122,7 @@ namespace Saraff.DjVu {
                     File.WriteAllBytes(Path.Combine(temp, pageNames[i]), pageData[i]);
                 }
 
-                var bundleArguments = new List<string> { "-create", bundleName };
-                bundleArguments.AddRange(pageNames);
-                ProcessResult bundleResult = ProcessRunner.Run(
-                    djvm,
-                    bundleArguments,
-                    options.Timeout,
-                    options.CancellationToken,
-                    temp);
-                if (bundleResult.ExitCode != 0) {
-                    throw new DjVuEncodingException(
-                        $"djvm failed with exit code {bundleResult.ExitCode}: {Trim(bundleResult.StandardError)}");
-                }
+                CreateCliBundle(djvm, temp, bundleName, pageNames, options);
 
                 ProcessResult indirectResult = ProcessRunner.Run(
                     djvused,
@@ -2655,6 +3129,7 @@ namespace Saraff.DjVu {
             }
             return new DjVuEncodeOptions {
                 Dpi = options.Dpi,
+                Rotation = options.Rotation,
                 Lossless = options.Lossless,
                 LossLevel = lossLevel,
                 Clean = clean,
@@ -2706,6 +3181,7 @@ namespace Saraff.DjVu {
             int width,
             int height,
             int dpi,
+            DjVuRotation rotation,
             IReadOnlyList<KeyValuePair<string, byte[]>> chunks) {
 
             byte[] info = DjVuPageInfo.Create(
@@ -2714,7 +3190,7 @@ namespace Saraff.DjVu {
                 dpi,
                 2.2,
                 26,
-                DjVuRotation.None).ToByteArray();
+                rotation).ToByteArray();
 
             using (var stream = new MemoryStream()) {
                 using (DjVuWriter writer = DjVuWriter.Create(stream)) {

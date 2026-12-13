@@ -91,6 +91,48 @@ namespace Saraff.DjVu.Tests {
             }
         }
 
+        [SkippableFact]
+        public void EncodeDocumentToStreamTruncatesOutputAndWritesFromStart() {
+            NativeTestEnvironment.RequireShim();
+            NativeTestEnvironment.Require();
+
+            DjVuEncoder encoder = NativeEncoder();
+            byte[] page = encoder.EncodePage(
+                TestPattern.CreateBitmap(),
+                new DjVuEncodeOptions { Lossless = true });
+
+            string directory = Path.Combine(
+                Path.GetTempPath(),
+                "saraff-native-stream-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try {
+                string pageFile = Path.Combine(directory, "page0001.djvu");
+                File.WriteAllBytes(pageFile, page);
+
+                using (var output = new MemoryStream()) {
+                    var stale = new byte[4096];
+                    for (int i = 0; i < stale.Length; i++) {
+                        stale[i] = 0xAB;
+                    }
+                    output.Write(stale, 0, stale.Length);
+                    output.Position = 128;
+
+                    encoder.EncodeDocumentToStream(new[] { pageFile }, output);
+
+                    byte[] expected = File.ReadAllBytes(pageFile);
+                    Assert.Equal(expected.Length, (int)output.Length);
+                    Assert.Equal(output.Length, output.Position);
+                    Assert.Equal(expected, output.ToArray());
+                }
+            } finally {
+                try {
+                    Directory.Delete(directory, true);
+                } catch (IOException) {
+                } catch (UnauthorizedAccessException) {
+                }
+            }
+        }
+
         private static DjVuEncoder NativeEncoder() {
             return new DjVuEncoder(new DjVuEncoderOptions {
                 BackendPreference = DjVuBackendPreference.Native,

@@ -436,6 +436,8 @@ namespace Saraff.DjVu.Native {
 
                 if (options.Rotation != DjVuRotation.None) {
                     DdjvuApi.PageSetRotation(page, (int)options.Rotation);
+                } else if (!options.ApplyInitialRotation) {
+                    DdjvuApi.PageSetRotation(page, 0);
                 }
 
                 int nativeWidth = DdjvuApi.PageGetWidth(page);

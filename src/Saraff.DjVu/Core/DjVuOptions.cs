@@ -60,6 +60,30 @@ namespace Saraff.DjVu {
         public int MaxPages { get; set; } = 1_000_000;
 
         /// <summary>
+        /// <para>Gets or sets the allowed root directory for indirect document components. When <see langword="null"/>, the directory containing the index file is used.</para>
+        /// <para>Возвращает или задает разрешенный корневой каталог для компонентов косвенного документа. Если значение равно <see langword="null"/>, используется каталог, содержащий индексный файл.</para>
+        /// </summary>
+        public string? IndirectRoot { get; set; }
+
+        /// <summary>
+        /// <para>Gets or sets the maximum number of files in an indirect document, including the index file. Zero disables the limit.</para>
+        /// <para>Возвращает или задает максимальное число файлов косвенного документа, включая индексный файл. Ноль отключает ограничение.</para>
+        /// </summary>
+        public int MaxIndirectFiles { get; set; } = 10_000;
+
+        /// <summary>
+        /// <para>Gets or sets the maximum total size in bytes of an indirect document, including the index file. Zero disables the limit.</para>
+        /// <para>Возвращает или задает максимальный суммарный размер косвенного документа в байтах, включая индексный файл. Ноль отключает ограничение.</para>
+        /// </summary>
+        public long MaxIndirectBytes { get; set; } = 1L << 30;
+
+        /// <summary>
+        /// <para>Gets or sets a value indicating whether reparse points are allowed in indirect document paths.</para>
+        /// <para>Возвращает или задает значение, указывающее, разрешены ли точки повторной обработки в путях косвенного документа.</para>
+        /// </summary>
+        public bool AllowReparsePoints { get; set; } = false;
+
+        /// <summary>
         /// <para>Gets or sets the timeout for native DjVuLibre operations.</para>
         /// <para>Возвращает или задает время ожидания операций встроенного механизма DjVuLibre.</para>
         /// </summary>
@@ -114,6 +138,12 @@ namespace Saraff.DjVu {
         /// <para>Возвращает или задает поворот отображаемого растрового изображения.</para>
         /// </summary>
         public DjVuRotation Rotation { get; set; } = DjVuRotation.None;
+
+        /// <summary>
+        /// <para>Gets or sets a value indicating whether the page's initial rotation is applied during rendering.</para>
+        /// <para>Возвращает или задает значение, указывающее, применяется ли начальный поворот страницы при отображении.</para>
+        /// </summary>
+        public bool ApplyInitialRotation { get; set; } = true;
 
         /// <summary>
         /// <para>Gets or sets the scale factor applied to the rendered page.</para>

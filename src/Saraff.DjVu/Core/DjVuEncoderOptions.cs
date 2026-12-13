@@ -45,6 +45,12 @@ namespace Saraff.DjVu {
         public int Dpi { get; set; }
 
         /// <summary>
+        /// <para>Gets or sets the initial counter-clockwise page rotation stored in the DjVu INFO chunk.</para>
+        /// <para>Возвращает или задает начальный поворот страницы против часовой стрелки, записываемый в INFO-чанк DjVu.</para>
+        /// </summary>
+        public DjVuRotation Rotation { get; set; } = DjVuRotation.None;
+
+        /// <summary>
         /// <para>Gets or sets a value indicating whether lossless encoding is requested.</para>
         /// <para>Возвращает или задает значение, указывающее, запрошено ли кодирование без потерь.</para>
         /// </summary>

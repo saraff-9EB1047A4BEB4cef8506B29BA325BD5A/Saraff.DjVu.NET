@@ -34,6 +34,37 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- `Saraff.DjVu.Tiff` bridge package for TIFF ↔ DjVu conversion:
+  - DjVu pages and documents rendered to TIFF with NONE/PackBits/LZW/Deflate
+    strips or tiles, CCITT RLE/RLEW/G3/G4 strips, bilevel/gray/RGB output,
+    DPI, orientation, and page tags;
+  - TIFF strips/tiles assembled into JB2/IW44 pages with NONE/PackBits/LZW/
+    Deflate/CCITT input, `FillOrder`, horizontal predictor, photometric
+    inversion, orientation normalization or preservation, 16-bit unsigned
+    gray/RGB, palette, CMYK, YCbCr, and RGBA (alpha ignored);
+  - `PlanarConfiguration = 2` for RGB strips and TIFF tile output/input for
+    supported compression types;
+  - opt-in SubIFD/reduced-image traversal via
+    `TiffReader.ReadImageFileDirectoryAt` (`IncludeReducedImages`,
+    `MaxSubIfdDepth`) using Saraff.Tiff 2.3.0;
+  - multipage TIFF IFD ↔ bundled `FORM:DJVM`, opt-in indirect output, and
+    indirect `INCL` documents flattened to TIFF pages;
+  - `Saraff.Tiff` 2.3.0 and `Saraff.Tiff.Compression.Ccitt` 2.2.0 integration
+    with per-strip `TiffCodecBlockInfo`, plus render/encode rotation options;
+  - memory-safe multipage output via `ConvertDocument(Stream, Stream)` /
+    `ConvertDocumentToFile`, temp-file staging, and
+    `DjVuEncoder.EncodeDocumentToStream`;
+  - core indirect path policy with `IndirectRoot`, file/byte limits,
+    reparse-point checks, and `INCL` validation before native opening;
+  - versioned metadata sidecar with document/page metadata, text,
+    annotations, outline, TIFF metadata tag mapping, and `WriteSidecar`/
+    `ReadSidecar` options;
+  - bridge tests for raster round-trips, G4/G3/RLE, orientation preserve,
+    16-bit/palette, tiles, planar RGB, color spaces, endianness, indirect
+    paths, streaming, metadata/sidecar, limits, and native conversion;
+  - bridge quality infrastructure: net10.0/net48 test targets, deterministic
+    fuzz smoke tests, optional external-tool interop tests, and
+    BenchmarkDotNet TIFF↔DjVu benchmarks.
 - NuGet publishing workflow with tag-driven versioning, pinned `win-x64` and
   `linux-x64` native asset builds, `Release` package verification, symbol
   packages, and OIDC trusted publishing (`NUGET_USER`).
