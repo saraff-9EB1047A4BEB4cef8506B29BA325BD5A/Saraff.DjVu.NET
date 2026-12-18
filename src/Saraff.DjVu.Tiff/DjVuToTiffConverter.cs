@@ -3,8 +3,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using Saraff.DjVu;
 using Saraff.Tiff;
 using Saraff.Tiff.Core;
@@ -63,6 +65,45 @@ namespace Saraff.DjVu.Tiff {
             Stream output,
             DjVuToTiffOptions? options = null) {
 
+            this.ConvertPage(document, pageIndex, output, options, CancellationToken.None, null);
+        }
+
+        /// <summary>
+        /// <para>Converts a single DjVu page to a TIFF stream with cancellation and progress support.</para>
+        /// <para>Преобразует одну страницу DjVu в поток TIFF с поддержкой отмены и прогресса.</para>
+        /// </summary>
+        /// <param name="document">
+        /// <para>The source DjVu document.</para>
+        /// <para>Исходный документ DjVu.</para>
+        /// </param>
+        /// <param name="pageIndex">
+        /// <para>The zero-based index of the page to convert.</para>
+        /// <para>Отсчитываемый от нуля индекс преобразуемой страницы.</para>
+        /// </param>
+        /// <param name="output">
+        /// <para>The writable and seekable TIFF output stream. The stream is left open and may contain partial data if conversion is cancelled.</para>
+        /// <para>Выходной поток TIFF, доступный для записи и поиска. Поток остается открытым и может содержать частичные данные при отмене.</para>
+        /// </param>
+        /// <param name="options">
+        /// <para>The conversion options, or <see langword="null"/> to use <see cref="Options"/>.</para>
+        /// <para>Параметры преобразования или <see langword="null"/> для использования <see cref="Options"/>.</para>
+        /// </param>
+        /// <param name="cancellationToken">
+        /// <para>The token used to cancel the conversion.</para>
+        /// <para>Токен для отмены преобразования.</para>
+        /// </param>
+        /// <param name="progress">
+        /// <para>The optional progress receiver.</para>
+        /// <para>Необязательный получатель прогресса.</para>
+        /// </param>
+        public void ConvertPage(
+            DjVuDocument document,
+            int pageIndex,
+            Stream output,
+            DjVuToTiffOptions? options,
+            CancellationToken cancellationToken,
+            IProgress<DjVuToTiffProgress>? progress = null) {
+
             if (document == null) {
                 throw new ArgumentNullException(nameof(document));
             }
@@ -78,7 +119,133 @@ namespace Saraff.DjVu.Tiff {
 
             DjVuToTiffOptions settings = options ?? this._options;
             RequireSidecarPath(settings);
-            this.ConvertPageCore(document, pageIndex, output, settings, settings.SidecarPath);
+            this.ConvertPagesCore(
+                document,
+                new[] { pageIndex },
+                output,
+                settings,
+                settings.SidecarPath,
+                cancellationToken,
+                progress);
+        }
+
+        /// <summary>
+        /// <para>Converts a subset of DjVu pages to a multipage TIFF stream in the requested order.</para>
+        /// <para>Преобразует подмножество страниц DjVu в многостраничный поток TIFF в заданном порядке.</para>
+        /// </summary>
+        /// <param name="document">
+        /// <para>The source DjVu document.</para>
+        /// <para>Исходный документ DjVu.</para>
+        /// </param>
+        /// <param name="pageIndices">
+        /// <para>The distinct zero-based source page indexes in output order. Must contain at least one index.</para>
+        /// <para>Уникальные отсчитываемые от нуля индексы исходных страниц в порядке вывода. Должны содержать хотя бы один индекс.</para>
+        /// </param>
+        /// <param name="output">
+        /// <para>The writable and seekable TIFF output stream. The stream is left open and may contain partial data if conversion is cancelled.</para>
+        /// <para>Выходной поток TIFF, доступный для записи и поиска. Поток остается открытым и может содержать частичные данные при отмене.</para>
+        /// </param>
+        /// <param name="options">
+        /// <para>The conversion options, or <see langword="null"/> to use <see cref="Options"/>.</para>
+        /// <para>Параметры преобразования или <see langword="null"/> для использования <see cref="Options"/>.</para>
+        /// </param>
+        /// <param name="cancellationToken">
+        /// <para>The token used to cancel the conversion.</para>
+        /// <para>Токен для отмены преобразования.</para>
+        /// </param>
+        /// <param name="progress">
+        /// <para>The optional progress receiver.</para>
+        /// <para>Необязательный получатель прогресса.</para>
+        /// </param>
+        public void ConvertPages(
+            DjVuDocument document,
+            IReadOnlyList<int> pageIndices,
+            Stream output,
+            DjVuToTiffOptions? options = null,
+            CancellationToken cancellationToken = default,
+            IProgress<DjVuToTiffProgress>? progress = null) {
+
+            if (document == null) {
+                throw new ArgumentNullException(nameof(document));
+            }
+            if (pageIndices == null) {
+                throw new ArgumentNullException(nameof(pageIndices));
+            }
+            if (output == null) {
+                throw new ArgumentNullException(nameof(output));
+            }
+            if (!output.CanWrite || !output.CanSeek) {
+                throw new ArgumentException("The TIFF output stream must be writable and seekable.", nameof(output));
+            }
+            int[] sources = SnapshotPageIndices(pageIndices);
+            ValidatePageIndices(document, sources, nameof(pageIndices));
+            DjVuToTiffOptions settings = options ?? this._options;
+            EnsureSubsetSize(sources.Length, settings);
+            RequireSidecarPath(settings);
+            this.ConvertPagesCore(
+                document,
+                sources,
+                output,
+                settings,
+                settings.SidecarPath,
+                cancellationToken,
+                progress);
+        }
+
+        private static int[] SnapshotPageIndices(IReadOnlyList<int> pageIndices) {
+            if (pageIndices.Count == 0) {
+                throw new ArgumentException(
+                    "At least one page must be selected for conversion.",
+                    nameof(pageIndices));
+            }
+            var sources = new int[pageIndices.Count];
+            for (int index = 0; index < sources.Length; index++) {
+                sources[index] = pageIndices[index];
+            }
+            return sources;
+        }
+
+        private static void ValidatePageIndices(
+            DjVuDocument document,
+            IReadOnlyList<int> pageIndices,
+            string parameterName) {
+
+            var seen = new HashSet<int>();
+            for (int index = 0; index < pageIndices.Count; index++) {
+                int pageIndex = pageIndices[index];
+                if (pageIndex < 0 || pageIndex >= document.PageCount) {
+                    throw new ArgumentOutOfRangeException(
+                        parameterName,
+                        "Page index " + pageIndex + " is outside the document page range.");
+                }
+                if (!seen.Add(pageIndex)) {
+                    throw new ArgumentException(
+                        "Page index " + pageIndex + " is specified more than once.",
+                        parameterName);
+                }
+            }
+        }
+
+        private static int[] CreateAllPageIndices(DjVuDocument document, DjVuToTiffOptions settings) {
+            if (document.PageCount == 0) {
+                throw new DjVuFormatException("The DjVu document does not contain any pages.");
+            }
+            if (settings.MaxPages > 0 && document.PageCount > settings.MaxPages) {
+                throw new DjVuLimitExceededException(
+                    $"The DjVu document contains {document.PageCount} pages, more than the configured limit of {settings.MaxPages}.");
+            }
+            int[] sources = new int[document.PageCount];
+            for (int i = 0; i < sources.Length; i++) {
+                sources[i] = i;
+            }
+            return sources;
+        }
+
+        private static void EnsureSubsetSize(int pageCount, DjVuToTiffOptions settings) {
+            if (settings.MaxPages > 0 && pageCount > settings.MaxPages) {
+                throw new DjVuLimitExceededException(
+                    $"The selected subset contains {pageCount} pages, more than the configured limit of {settings.MaxPages}.");
+            }
         }
 
         /// <summary>
@@ -102,6 +269,40 @@ namespace Saraff.DjVu.Tiff {
             Stream output,
             DjVuToTiffOptions? options = null) {
 
+            this.ConvertDocument(document, output, options, CancellationToken.None, null);
+        }
+
+        /// <summary>
+        /// <para>Converts all pages of a DjVu document to a multipage TIFF stream with cancellation and progress support.</para>
+        /// <para>Преобразует все страницы документа DjVu в многостраничный поток TIFF с поддержкой отмены и прогресса.</para>
+        /// </summary>
+        /// <param name="document">
+        /// <para>The source DjVu document.</para>
+        /// <para>Исходный документ DjVu.</para>
+        /// </param>
+        /// <param name="output">
+        /// <para>The writable and seekable TIFF output stream. The stream is left open and may contain partial data if conversion is cancelled.</para>
+        /// <para>Выходной поток TIFF, доступный для записи и поиска. Поток остается открытым и может содержать частичные данные при отмене.</para>
+        /// </param>
+        /// <param name="options">
+        /// <para>The conversion options, or <see langword="null"/> to use <see cref="Options"/>.</para>
+        /// <para>Параметры преобразования или <see langword="null"/> для использования <see cref="Options"/>.</para>
+        /// </param>
+        /// <param name="cancellationToken">
+        /// <para>The token used to cancel the conversion.</para>
+        /// <para>Токен для отмены преобразования.</para>
+        /// </param>
+        /// <param name="progress">
+        /// <para>The optional progress receiver.</para>
+        /// <para>Необязательный получатель прогресса.</para>
+        /// </param>
+        public void ConvertDocument(
+            DjVuDocument document,
+            Stream output,
+            DjVuToTiffOptions? options,
+            CancellationToken cancellationToken,
+            IProgress<DjVuToTiffProgress>? progress = null) {
+
             if (document == null) {
                 throw new ArgumentNullException(nameof(document));
             }
@@ -111,17 +312,17 @@ namespace Saraff.DjVu.Tiff {
             if (!output.CanWrite || !output.CanSeek) {
                 throw new ArgumentException("The TIFF output stream must be writable and seekable.", nameof(output));
             }
-            if (document.PageCount == 0) {
-                throw new DjVuFormatException("The DjVu document does not contain any pages.");
-            }
-
             DjVuToTiffOptions settings = options ?? this._options;
-            if (settings.MaxPages > 0 && document.PageCount > settings.MaxPages) {
-                throw new DjVuLimitExceededException(
-                    $"The DjVu document contains {document.PageCount} pages, more than the configured limit of {settings.MaxPages}.");
-            }
+            int[] sources = CreateAllPageIndices(document, settings);
             RequireSidecarPath(settings);
-            this.ConvertDocumentCore(document, output, settings, settings.SidecarPath);
+            this.ConvertPagesCore(
+                document,
+                sources,
+                output,
+                settings,
+                settings.SidecarPath,
+                cancellationToken,
+                progress);
         }
 
         /// <summary>
@@ -145,12 +346,46 @@ namespace Saraff.DjVu.Tiff {
             Stream output,
             DjVuToTiffOptions? options = null) {
 
+            this.ConvertFile(djvuPath, output, options, CancellationToken.None, null);
+        }
+
+        /// <summary>
+        /// <para>Opens a DjVu file and writes all of its pages to a TIFF stream with cancellation and progress support.</para>
+        /// <para>Открывает файл DjVu и записывает все его страницы в поток TIFF с поддержкой отмены и прогресса.</para>
+        /// </summary>
+        /// <param name="djvuPath">
+        /// <para>The path to the source DjVu file. Indirect documents are resolved relative to the index file.</para>
+        /// <para>Путь к исходному файлу DjVu. Косвенные документы разрешаются относительно индексного файла.</para>
+        /// </param>
+        /// <param name="output">
+        /// <para>The writable and seekable TIFF output stream. The stream is left open and may contain partial data if conversion is cancelled.</para>
+        /// <para>Выходной поток TIFF, доступный для записи и поиска. Поток остается открытым и может содержать частичные данные при отмене.</para>
+        /// </param>
+        /// <param name="options">
+        /// <para>The conversion options, or <see langword="null"/> to use <see cref="Options"/>.</para>
+        /// <para>Параметры преобразования или <see langword="null"/> для использования <see cref="Options"/>.</para>
+        /// </param>
+        /// <param name="cancellationToken">
+        /// <para>The token used to cancel the conversion.</para>
+        /// <para>Токен для отмены преобразования.</para>
+        /// </param>
+        /// <param name="progress">
+        /// <para>The optional progress receiver.</para>
+        /// <para>Необязательный получатель прогресса.</para>
+        /// </param>
+        public void ConvertFile(
+            string djvuPath,
+            Stream output,
+            DjVuToTiffOptions? options,
+            CancellationToken cancellationToken,
+            IProgress<DjVuToTiffProgress>? progress = null) {
+
             if (djvuPath == null) {
                 throw new ArgumentNullException(nameof(djvuPath));
             }
             DjVuToTiffOptions settings = options ?? this._options;
             using (DjVuDocument document = DjVuDocument.Open(djvuPath, CreateReaderOptions(settings))) {
-                this.ConvertDocument(document, output, settings);
+                this.ConvertDocument(document, output, settings, cancellationToken, progress);
             }
         }
 
@@ -175,6 +410,40 @@ namespace Saraff.DjVu.Tiff {
             string tiffPath,
             DjVuToTiffOptions? options = null) {
 
+            this.ConvertFile(djvuPath, tiffPath, options, CancellationToken.None, null);
+        }
+
+        /// <summary>
+        /// <para>Converts a DjVu file to a TIFF file atomically with cancellation and progress support.</para>
+        /// <para>Преобразует файл DjVu в файл TIFF атомарно с поддержкой отмены и прогресса.</para>
+        /// </summary>
+        /// <param name="djvuPath">
+        /// <para>The path to the source DjVu file. Indirect documents are resolved relative to the index file.</para>
+        /// <para>Путь к исходному файлу DjVu. Косвенные документы разрешаются относительно индексного файла.</para>
+        /// </param>
+        /// <param name="tiffPath">
+        /// <para>The path of the destination TIFF file. When <see cref="DjVuToTiffOptions.WriteSidecar"/> is enabled without an explicit sidecar path, the sidecar is written next to this file.</para>
+        /// <para>Путь к целевому файлу TIFF. Если <see cref="DjVuToTiffOptions.WriteSidecar"/> включен без явного пути к sidecar, sidecar записывается рядом с этим файлом.</para>
+        /// </param>
+        /// <param name="options">
+        /// <para>The conversion options, or <see langword="null"/> to use <see cref="Options"/>.</para>
+        /// <para>Параметры преобразования или <see langword="null"/> для использования <see cref="Options"/>.</para>
+        /// </param>
+        /// <param name="cancellationToken">
+        /// <para>The token used to cancel the conversion. Temporary files are removed and published files are rolled back on cancellation.</para>
+        /// <para>Токен для отмены преобразования. Временные файлы удаляются, а опубликованные файлы откатываются при отмене.</para>
+        /// </param>
+        /// <param name="progress">
+        /// <para>The optional progress receiver.</para>
+        /// <para>Необязательный получатель прогресса.</para>
+        /// </param>
+        public void ConvertFile(
+            string djvuPath,
+            string tiffPath,
+            DjVuToTiffOptions? options,
+            CancellationToken cancellationToken,
+            IProgress<DjVuToTiffProgress>? progress = null) {
+
             if (djvuPath == null) {
                 throw new ArgumentNullException(nameof(djvuPath));
             }
@@ -183,88 +452,151 @@ namespace Saraff.DjVu.Tiff {
             }
 
             DjVuToTiffOptions settings = options ?? this._options;
+            this.ConvertFileCore(
+                djvuPath,
+                tiffPath,
+                settings,
+                null,
+                cancellationToken,
+                progress);
+        }
+
+        /// <summary>
+        /// <para>Converts a subset of pages from a DjVu file to a TIFF file atomically.</para>
+        /// <para>Преобразует подмножество страниц файла DjVu в файл TIFF атомарно.</para>
+        /// </summary>
+        /// <param name="djvuPath">
+        /// <para>The path to the source DjVu file. Indirect documents are resolved relative to the index file.</para>
+        /// <para>Путь к исходному файлу DjVu. Косвенные документы разрешаются относительно индексного файла.</para>
+        /// </param>
+        /// <param name="tiffPath">
+        /// <para>The path of the destination TIFF file. When <see cref="DjVuToTiffOptions.WriteSidecar"/> is enabled without an explicit sidecar path, the sidecar is written next to this file.</para>
+        /// <para>Путь к целевому файлу TIFF. Если <see cref="DjVuToTiffOptions.WriteSidecar"/> включен без явного пути к sidecar, sidecar записывается рядом с этим файлом.</para>
+        /// </param>
+        /// <param name="pageIndices">
+        /// <para>The distinct zero-based source page indexes in output order. Must contain at least one index.</para>
+        /// <para>Уникальные отсчитываемые от нуля индексы исходных страниц в порядке вывода. Должны содержать хотя бы один индекс.</para>
+        /// </param>
+        /// <param name="options">
+        /// <para>The conversion options, or <see langword="null"/> to use <see cref="Options"/>.</para>
+        /// <para>Параметры преобразования или <see langword="null"/> для использования <see cref="Options"/>.</para>
+        /// </param>
+        /// <param name="cancellationToken">
+        /// <para>The token used to cancel the conversion. Temporary files are removed and published files are rolled back on cancellation.</para>
+        /// <para>Токен для отмены преобразования. Временные файлы удаляются, а опубликованные файлы откатываются при отмене.</para>
+        /// </param>
+        /// <param name="progress">
+        /// <para>The optional progress receiver.</para>
+        /// <para>Необязательный получатель прогресса.</para>
+        /// </param>
+        public void ConvertFilePages(
+            string djvuPath,
+            string tiffPath,
+            IReadOnlyList<int> pageIndices,
+            DjVuToTiffOptions? options = null,
+            CancellationToken cancellationToken = default,
+            IProgress<DjVuToTiffProgress>? progress = null) {
+
+            if (djvuPath == null) {
+                throw new ArgumentNullException(nameof(djvuPath));
+            }
+            if (tiffPath == null) {
+                throw new ArgumentNullException(nameof(tiffPath));
+            }
+            if (pageIndices == null) {
+                throw new ArgumentNullException(nameof(pageIndices));
+            }
+            int[] sources = SnapshotPageIndices(pageIndices);
+
+            DjVuToTiffOptions settings = options ?? this._options;
+            this.ConvertFileCore(
+                djvuPath,
+                tiffPath,
+                settings,
+                sources,
+                cancellationToken,
+                progress);
+        }
+
+        private void ConvertFileCore(
+            string djvuPath,
+            string tiffPath,
+            DjVuToTiffOptions settings,
+            int[]? pageIndices,
+            CancellationToken cancellationToken,
+            IProgress<DjVuToTiffProgress>? progress) {
+
             string fullPath = Path.GetFullPath(tiffPath);
-            string? sidecarPath = settings.WriteSidecar
-                ? settings.SidecarPath ?? fullPath + ".metadata.json"
+            string? fullSidecarPath = settings.WriteSidecar
+                ? Path.GetFullPath(settings.SidecarPath ?? fullPath + ".metadata.json")
                 : null;
             string temporaryPath = CreateTemporaryPath(fullPath);
+            string? temporarySidecarPath = fullSidecarPath == null
+                ? null
+                : CreateTemporaryPath(fullSidecarPath);
             try {
-                using (DjVuDocument document = DjVuDocument.Open(djvuPath, CreateReaderOptions(settings)))
-                using (var output = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
-                    this.ConvertDocumentCore(document, output, settings, sidecarPath);
-                    output.Flush();
+                cancellationToken.ThrowIfCancellationRequested();
+                using (DjVuDocument document = DjVuDocument.Open(djvuPath, CreateReaderOptions(settings))) {
+                    int[] sources;
+                    if (pageIndices == null) {
+                        sources = CreateAllPageIndices(document, settings);
+                    } else {
+                        ValidatePageIndices(document, pageIndices, "pageIndices");
+                        EnsureSubsetSize(pageIndices.Length, settings);
+                        sources = pageIndices;
+                    }
+
+                    using (var output = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                        this.ConvertPagesCore(
+                            document,
+                            sources,
+                            output,
+                            settings,
+                            temporarySidecarPath,
+                            cancellationToken,
+                            progress);
+                        output.Flush();
+                    }
                 }
-                CommitTemporaryFile(temporaryPath, fullPath);
+                cancellationToken.ThrowIfCancellationRequested();
+                CommitTemporaryFiles(
+                    temporaryPath,
+                    fullPath,
+                    temporarySidecarPath,
+                    fullSidecarPath,
+                    cancellationToken);
             } catch {
                 TryDelete(temporaryPath);
+                if (temporarySidecarPath != null) {
+                    TryDelete(temporarySidecarPath);
+                }
                 throw;
             }
         }
 
-        private void ConvertPageCore(
+        private void ConvertPagesCore(
             DjVuDocument document,
-            int pageIndex,
+            IReadOnlyList<int> pageIndices,
             Stream output,
             DjVuToTiffOptions settings,
-            string? sidecarPath) {
+            string? sidecarPath,
+            CancellationToken cancellationToken,
+            IProgress<DjVuToTiffProgress>? progress) {
 
-            DjVuTiffSidecar? sidecar = null;
-            if (settings.WriteSidecar) {
-                try {
-                    sidecar = BuildSidecar(document, new[] { pageIndex });
-                } catch (DjVuTiffSidecarException) {
-                    throw;
-                } catch (Exception exception) {
-                    throw new DjVuTiffSidecarException(
-                        "The DjVu page metadata could not be extracted for the sidecar.",
-                        exception);
-                }
-            }
-
-            using (TiffWriter writer = CreateWriter(output, settings)) {
-                TiffHandle header = writer.WriteHeader();
-                TiffOrientation orientation;
-                DjVuBitmap bitmap = Render(document, pageIndex, settings, out orientation);
-                DjVuTiffTags? tagValues = CreateTagValues(document, sidecar, 0, pageIndex);
-                TiffPageWriter.WritePage(
-                    writer,
-                    header,
-                    bitmap,
-                    settings,
-                    0,
-                    1,
-                    orientation,
-                    tagValues);
-                writer.Flush();
-            }
-
-            if (sidecar != null) {
-                WriteSidecar(sidecar, settings, sidecarPath!);
-            }
-        }
-
-        private void ConvertDocumentCore(
-            DjVuDocument document,
-            Stream output,
-            DjVuToTiffOptions settings,
-            string? sidecarPath) {
-
-            if (settings.WritePageNumber && document.PageCount > ushort.MaxValue) {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (settings.WritePageNumber && pageIndices.Count > ushort.MaxValue) {
                 throw new DjVuLimitExceededException(
-                    $"The DjVu document contains {document.PageCount} pages, more than the maximum of "
+                    $"The selected output contains {pageIndices.Count} pages, more than the maximum of "
                     + $"{ushort.MaxValue} supported by the TIFF PageNumber tag.");
             }
 
-            int[] sources = new int[document.PageCount];
-            for (int i = 0; i < sources.Length; i++) {
-                sources[i] = i;
-            }
-
             DjVuTiffSidecar? sidecar = null;
             if (settings.WriteSidecar) {
                 try {
-                    sidecar = BuildSidecar(document, sources);
+                    sidecar = BuildSidecar(document, pageIndices, cancellationToken);
                 } catch (DjVuTiffSidecarException) {
+                    throw;
+                } catch (OperationCanceledException) {
                     throw;
                 } catch (Exception exception) {
                     throw new DjVuTiffSidecarException(
@@ -275,31 +607,74 @@ namespace Saraff.DjVu.Tiff {
 
             using (TiffWriter writer = CreateWriter(output, settings)) {
                 TiffHandle owner = writer.WriteHeader();
-                for (int i = 0; i < document.PageCount; i++) {
-                    TiffOrientation orientation;
-                    DjVuBitmap bitmap = Render(document, i, settings, out orientation);
-                    DjVuTiffTags? tagValues = CreateTagValues(document, sidecar, i, i);
+                for (int i = 0; i < pageIndices.Count; i++) {
+                    int sourceIndex = pageIndices[i];
+                    ReportProgress(
+                        progress,
+                        sourceIndex,
+                        i,
+                        pageIndices.Count,
+                        DjVuToTiffStage.Rendering,
+                        cancellationToken);
+                    DjVuBitmap bitmap = Render(document, sourceIndex, settings, cancellationToken, out TiffOrientation orientation);
+                    ReportProgress(
+                        progress,
+                        sourceIndex,
+                        i,
+                        pageIndices.Count,
+                        DjVuToTiffStage.Writing,
+                        cancellationToken);
+                    DjVuTiffTags? tagValues = CreateTagValues(document, sidecar, i, sourceIndex);
                     owner = TiffPageWriter.WritePage(
                         writer,
                         owner,
                         bitmap,
                         settings,
                         i,
-                        document.PageCount,
+                        pageIndices.Count,
                         orientation,
-                        tagValues);
+                        tagValues,
+                        cancellationToken);
+                    ReportProgress(
+                        progress,
+                        sourceIndex,
+                        i,
+                        pageIndices.Count,
+                        DjVuToTiffStage.Completed,
+                        cancellationToken);
                 }
                 writer.Flush();
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (sidecar != null) {
                 WriteSidecar(sidecar, settings, sidecarPath!);
             }
         }
 
+        private static void ReportProgress(
+            IProgress<DjVuToTiffProgress>? progress,
+            int sourcePageIndex,
+            int outputPageIndex,
+            int outputPageCount,
+            DjVuToTiffStage stage,
+            CancellationToken cancellationToken) {
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (progress != null) {
+                progress.Report(new DjVuToTiffProgress(
+                    sourcePageIndex,
+                    outputPageIndex,
+                    outputPageCount,
+                    stage));
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+
         private static DjVuTiffSidecar BuildSidecar(
             DjVuDocument document,
-            IReadOnlyList<int> sourcePageIndexes) {
+            IReadOnlyList<int> sourcePageIndexes,
+            CancellationToken cancellationToken) {
 
             var sidecar = new DjVuTiffSidecar {
                 Source = new DjVuTiffSourceInfo {
@@ -309,10 +684,11 @@ namespace Saraff.DjVu.Tiff {
                     Application = "Saraff.DjVu.Tiff"
                 },
                 DocumentMetadata = SafeReadMetadata(document.GetDocumentMetadata),
-                Outline = document.GetOutline(),
+                Outline = RemapOutline(document.GetOutline(), sourcePageIndexes, document.PageCount),
                 Shared = BuildSharedReferences(document)
             };
             for (int i = 0; i < sourcePageIndexes.Count; i++) {
+                cancellationToken.ThrowIfCancellationRequested();
                 int sourceIndex = sourcePageIndexes[i];
                 sidecar.Pages.Add(new DjVuTiffPageMetadata {
                     Index = i,
@@ -322,6 +698,54 @@ namespace Saraff.DjVu.Tiff {
                 });
             }
             return sidecar;
+        }
+
+        private static string? RemapOutline(
+            string? outline,
+            IReadOnlyList<int> sourcePageIndexes,
+            int documentPageCount) {
+
+            if (string.IsNullOrWhiteSpace(outline)) {
+                return outline;
+            }
+            bool identity = sourcePageIndexes.Count == documentPageCount;
+            for (int i = 0; identity && i < sourcePageIndexes.Count; i++) {
+                identity = sourcePageIndexes[i] == i;
+            }
+            if (identity) {
+                return outline;
+            }
+
+            var outputBySource = new Dictionary<int, int>(sourcePageIndexes.Count);
+            for (int outputIndex = 0; outputIndex < sourcePageIndexes.Count; outputIndex++) {
+                outputBySource[sourcePageIndexes[outputIndex]] = outputIndex;
+            }
+            IReadOnlyList<DjVuBookmark> bookmarks = DjVuBookmarks.Parse(outline!);
+            List<DjVuBookmark> remapped = RemapBookmarks(bookmarks, outputBySource);
+            return remapped.Count == 0 ? null : DjVuBookmarks.Serialize(remapped);
+        }
+
+        private static List<DjVuBookmark> RemapBookmarks(
+            IEnumerable<DjVuBookmark> bookmarks,
+            IReadOnlyDictionary<int, int> outputBySource) {
+
+            var result = new List<DjVuBookmark>();
+            foreach (DjVuBookmark bookmark in bookmarks) {
+                List<DjVuBookmark> children = RemapBookmarks(bookmark.Children, outputBySource);
+                string target = bookmark.Target;
+                int? pageNumber = bookmark.PageNumber;
+                if (pageNumber.HasValue) {
+                    int outputIndex;
+                    if (pageNumber.Value < 1
+                        || !outputBySource.TryGetValue(pageNumber.Value - 1, out outputIndex)) {
+                        result.AddRange(children);
+                        continue;
+                    }
+                    target = "#" + (outputIndex + 1).ToString(CultureInfo.InvariantCulture);
+                }
+                result.Add(new DjVuBookmark(bookmark.Title, target, children));
+            }
+            return result;
         }
 
         private static DjVuTiffSharedReferences? BuildSharedReferences(DjVuDocument document) {
@@ -478,15 +902,74 @@ namespace Saraff.DjVu.Tiff {
                 "." + Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
         }
 
-        private static void CommitTemporaryFile(string temporaryPath, string fullPath) {
+        private static void CommitTemporaryFiles(
+            string temporaryPath,
+            string fullPath,
+            string? temporarySidecarPath,
+            string? fullSidecarPath,
+            CancellationToken cancellationToken) {
+
+            if (temporarySidecarPath == null || fullSidecarPath == null) {
+                PublishTemporaryFile(temporaryPath, fullPath, out string? backupPath);
+                TryDelete(backupPath);
+                return;
+            }
+
+            PublishTemporaryFile(temporaryPath, fullPath, out string? mainBackupPath);
+            try {
+                cancellationToken.ThrowIfCancellationRequested();
+                PublishTemporaryFile(temporarySidecarPath, fullSidecarPath, out string? sidecarBackupPath);
+                TryDelete(mainBackupPath);
+                TryDelete(sidecarBackupPath);
+            } catch (OperationCanceledException) {
+                RollbackPublishedFile(fullPath, mainBackupPath);
+                throw;
+            } catch (Exception exception) when (IsFileException(exception)) {
+                RollbackPublishedFile(fullPath, mainBackupPath);
+                throw new DjVuTiffSidecarException(
+                    $"The DjVu/TIFF sidecar '{fullSidecarPath}' could not be written.",
+                    exception);
+            } catch {
+                RollbackPublishedFile(fullPath, mainBackupPath);
+                throw;
+            }
+        }
+
+        private static void PublishTemporaryFile(string temporaryPath, string fullPath, out string? backupPath) {
             if (File.Exists(fullPath)) {
-                File.Replace(temporaryPath, fullPath, null);
+                backupPath = CreateTemporaryPath(fullPath);
+                File.Replace(temporaryPath, fullPath, backupPath);
             } else {
+                backupPath = null;
                 File.Move(temporaryPath, fullPath);
             }
         }
 
-        private static void TryDelete(string path) {
+        private static void RollbackPublishedFile(string fullPath, string? backupPath) {
+            try {
+                if (backupPath != null) {
+                    if (File.Exists(backupPath)) {
+                        File.Replace(backupPath, fullPath, null);
+                    }
+                } else if (File.Exists(fullPath)) {
+                    File.Delete(fullPath);
+                }
+            } catch (IOException) {
+            } catch (UnauthorizedAccessException) {
+            }
+        }
+
+        private static bool IsFileException(Exception exception) {
+            return exception is IOException
+                || exception is UnauthorizedAccessException
+                || exception is ArgumentException
+                || exception is NotSupportedException;
+        }
+
+        private static void TryDelete(string? path) {
+            if (path == null) {
+                return;
+            }
             try {
                 File.Delete(path);
             } catch (IOException) {
@@ -517,6 +1000,7 @@ namespace Saraff.DjVu.Tiff {
             DjVuDocument document,
             int pageIndex,
             DjVuToTiffOptions options,
+            CancellationToken cancellationToken,
             out TiffOrientation orientation) {
 
             DjVuPage page = document.OpenPage(pageIndex);
@@ -555,7 +1039,8 @@ namespace Saraff.DjVu.Tiff {
                 Rotation = DjVuRotation.None,
                 ApplyInitialRotation = options.OrientationHandling != DjVuOrientationHandling.Preserve,
                 Dpi = dpi,
-                MaxPixels = options.MaxPixels
+                MaxPixels = options.MaxPixels,
+                CancellationToken = cancellationToken
             };
             return document.RenderPage(pageIndex, renderOptions);
         }

@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
 using Saraff.Tiff;
 using Saraff.Tiff.Core;
 
@@ -38,6 +39,131 @@ namespace Saraff.DjVu.Tiff {
             TiffPageInfo page = ReadCurrent(reader, options, tagCount);
             page.IfdOffset = ifdOffset;
             return page;
+        }
+
+        internal static bool IsReducedOrMask(TiffPageInfo page) {
+            if (page.NewSubfileType.HasValue
+                && (page.NewSubfileType.Value
+                    & (uint)(TiffNewSubFileType.REDUCEDIMAGE | TiffNewSubFileType.MASK)) != 0) {
+                return true;
+            }
+            return page.SubfileType.HasValue
+                && page.SubfileType.Value == (ushort)TiffSubFileType.REDUCEDIMAGE;
+        }
+
+        internal static IEnumerable<TiffPageInfo> ReadPages(
+            TiffReader reader,
+            TiffToDjVuOptions options,
+            CancellationToken cancellationToken) {
+
+            var state = new PageWalkState(options);
+            var topLevelSubIfdOffsets = new List<long[]>();
+            while (true) {
+                cancellationToken.ThrowIfCancellationRequested();
+                TiffPageInfo? page = ReadNext(reader, options);
+                if (page == null) {
+                    break;
+                }
+                long[] childOffsets;
+                try {
+                    childOffsets = options.IncludeReducedImages
+                        ? page.SubIfdOffsets.ToArray()
+                        : Array.Empty<long>();
+                    if (options.IncludeReducedImages) {
+                        state.Seen.Add(page.IfdOffset);
+                    }
+                    state.AddPage();
+                } catch {
+                    page.Dispose();
+                    throw;
+                }
+                if (options.IncludeReducedImages) {
+                    topLevelSubIfdOffsets.Add(childOffsets);
+                }
+                yield return page;
+            }
+
+            if (!options.IncludeReducedImages) {
+                yield break;
+            }
+            foreach (long[] offsets in topLevelSubIfdOffsets) {
+                foreach (long offset in offsets) {
+                    foreach (TiffPageInfo page in ReadSubIfd(
+                        reader,
+                        options,
+                        cancellationToken,
+                        offset,
+                        1,
+                        state)) {
+                        yield return page;
+                    }
+                }
+            }
+        }
+
+        private static IEnumerable<TiffPageInfo> ReadSubIfd(
+            TiffReader reader,
+            TiffToDjVuOptions options,
+            CancellationToken cancellationToken,
+            long offset,
+            int depth,
+            PageWalkState state) {
+
+            if (offset <= 0 || !state.Seen.Add(offset)) {
+                yield break;
+            }
+            if (options.MaxSubIfdDepth > 0 && depth > options.MaxSubIfdDepth) {
+                throw new DjVuLimitExceededException(
+                    $"The TIFF SubIFD depth exceeds the configured limit of {options.MaxSubIfdDepth}.");
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            TiffPageInfo? page = ReadAt(reader, offset, options);
+            if (page == null) {
+                yield break;
+            }
+            long[] childOffsets;
+            try {
+                state.Seen.Add(page.IfdOffset);
+                childOffsets = page.SubIfdOffsets.ToArray();
+                state.AddPage();
+            } catch {
+                page.Dispose();
+                throw;
+            }
+            yield return page;
+            foreach (long child in childOffsets) {
+                foreach (TiffPageInfo subPage in ReadSubIfd(
+                    reader,
+                    options,
+                    cancellationToken,
+                    child,
+                    depth + 1,
+                    state)) {
+                    yield return subPage;
+                }
+            }
+        }
+
+        private sealed class PageWalkState {
+
+            internal PageWalkState(TiffToDjVuOptions options) {
+                this.Options = options;
+            }
+
+            internal TiffToDjVuOptions Options { get; }
+
+            internal HashSet<long> Seen { get; } = new HashSet<long>();
+
+            internal int PageCount { get; private set; }
+
+            internal void AddPage() {
+                if (this.Options.MaxPages > 0 && this.PageCount >= this.Options.MaxPages) {
+                    throw new DjVuLimitExceededException(
+                        $"The TIFF file contains more than the configured limit of {this.Options.MaxPages} directories.");
+                }
+                this.PageCount++;
+            }
         }
 
         private static TiffPageInfo ReadCurrent(

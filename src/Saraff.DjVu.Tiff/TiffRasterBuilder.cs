@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Saraff.DjVu;
 using Saraff.Tiff;
 using Saraff.Tiff.Core;
@@ -18,7 +19,16 @@ namespace Saraff.DjVu.Tiff {
             TiffReader reader,
             TiffToDjVuOptions options) {
 
-            return Build(page, reader, options, out _);
+            return Build(page, reader, options, CancellationToken.None, out _);
+        }
+
+        internal static DjVuBitmap Build(
+            TiffPageInfo page,
+            TiffReader reader,
+            TiffToDjVuOptions options,
+            CancellationToken cancellationToken) {
+
+            return Build(page, reader, options, cancellationToken, out _);
         }
 
         internal static DjVuBitmap Build(
@@ -27,6 +37,17 @@ namespace Saraff.DjVu.Tiff {
             TiffToDjVuOptions options,
             out DjVuRotation rotation) {
 
+            return Build(page, reader, options, CancellationToken.None, out rotation);
+        }
+
+        internal static DjVuBitmap Build(
+            TiffPageInfo page,
+            TiffReader reader,
+            TiffToDjVuOptions options,
+            CancellationToken cancellationToken,
+            out DjVuRotation rotation) {
+
+            cancellationToken.ThrowIfCancellationRequested();
             rotation = DjVuRotation.None;
             if (page.Width <= 0 || page.Height <= 0) {
                 throw new TiffFormatException($"Invalid TIFF image size {page.Width}x{page.Height}.");
@@ -260,6 +281,7 @@ namespace Saraff.DjVu.Tiff {
 
             if (tiled) {
                 for (int tile = 0; tile < page.TileOffsets.Count; tile++) {
+                    cancellationToken.ThrowIfCancellationRequested();
                     int tileX = (tile % tilesAcross) * tileWidth;
                     int tileY = (tile / tilesAcross) * tileLength;
                     long expectedBytes = (long)tileLength * tileStride;
@@ -387,6 +409,7 @@ namespace Saraff.DjVu.Tiff {
                 for (int plane = 0; plane < samples; plane++) {
                     planes[plane] = new byte[(int)planeBytes];
                     for (int strip = 0; strip < stripsPerPlane; strip++) {
+                        cancellationToken.ThrowIfCancellationRequested();
                         int stripIndex = plane * stripsPerPlane + strip;
                         int sourceRow = strip * rowsPerStrip;
                         int stripRows = Math.Min(rowsPerStrip, page.Height - sourceRow);
@@ -473,7 +496,8 @@ namespace Saraff.DjVu.Tiff {
             } else {
                 int outputRow = 0;
                 for (int strip = 0; strip < expectedStrips; strip++) {
-                int stripRows = Math.Min(rowsPerStrip, page.Height - outputRow);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int stripRows = Math.Min(rowsPerStrip, page.Height - outputRow);
                 long expectedBytes = (long)stripRows * rowStride;
                 long byteCount = page.StripByteCounts[strip];
                 if (byteCount < 0 || byteCount > int.MaxValue) {
@@ -555,6 +579,7 @@ namespace Saraff.DjVu.Tiff {
                 }
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             var bitmap = new DjVuBitmap(page.Width, page.Height, outputStride, format, output, dpi);
             TiffOrientation orientation = page.Orientation ?? TiffOrientation.TOPLEFT;
             if (options.OrientationHandling == DjVuOrientationHandling.Normalize) {

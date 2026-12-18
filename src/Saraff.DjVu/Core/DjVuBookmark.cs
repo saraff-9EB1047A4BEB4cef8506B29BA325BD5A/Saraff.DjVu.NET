@@ -93,8 +93,24 @@ namespace Saraff.DjVu {
         }
     }
 
-    internal static class DjVuBookmarks {
+    /// <summary>
+    /// <para>Parses and serializes DjVu document outlines (bookmarks).</para>
+    /// <para>Разбирает и сериализует структуру (закладки) документа DjVu.</para>
+    /// </summary>
+    public static class DjVuBookmarks {
 
+        /// <summary>
+        /// <para>Parses a serialized DjVu outline into bookmark entries.</para>
+        /// <para>Разбирает сериализованную структуру DjVu в список закладок.</para>
+        /// </summary>
+        /// <param name="outline">
+        /// <para>The serialized outline, or <see langword="null"/> or empty when there are no bookmarks.</para>
+        /// <para>Сериализованная структура или <see langword="null"/>/пустая строка, если закладок нет.</para>
+        /// </param>
+        /// <returns>
+        /// <para>The parsed bookmarks.</para>
+        /// <para>Разобранные закладки.</para>
+        /// </returns>
         public static IReadOnlyList<DjVuBookmark> Parse(string? outline) {
             if (string.IsNullOrWhiteSpace(outline)) {
                 return Array.Empty<DjVuBookmark>();
@@ -118,6 +134,18 @@ namespace Saraff.DjVu {
             return result;
         }
 
+        /// <summary>
+        /// <para>Serializes bookmark entries into a DjVu outline.</para>
+        /// <para>Сериализует закладки в структуру DjVu.</para>
+        /// </summary>
+        /// <param name="bookmarks">
+        /// <para>The bookmarks to serialize.</para>
+        /// <para>Сериализуемые закладки.</para>
+        /// </param>
+        /// <returns>
+        /// <para>The serialized outline.</para>
+        /// <para>Сериализованная структура.</para>
+        /// </returns>
         public static string Serialize(IEnumerable<DjVuBookmark> bookmarks) {
             if (bookmarks == null) {
                 throw new ArgumentNullException(nameof(bookmarks));

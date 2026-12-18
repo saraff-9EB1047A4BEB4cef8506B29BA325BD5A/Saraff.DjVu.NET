@@ -40,6 +40,42 @@ namespace Saraff.DjVu.Tiff.Tests {
             }
         }
 
+        [Fact]
+        public void DecodePageIncludesSubIfdWhenReducedImagesRequested() {
+            using (var stream = new MemoryStream(CreateSubIfdTiff(), false)) {
+                var options = new TiffToDjVuOptions { IncludeReducedImages = true };
+                DjVuBitmap parent = TiffPageDecoder.DecodePage(stream, 0, options);
+                Assert.Equal(8, parent.Width);
+                Assert.Equal(2, parent.Height);
+
+                stream.Position = 0;
+                DjVuBitmap child = TiffPageDecoder.DecodePage(stream, 1, options);
+                Assert.Equal(4, child.Width);
+                Assert.Equal(1, child.Height);
+
+                stream.Position = 0;
+                Assert.Throws<ArgumentOutOfRangeException>(() => TiffPageDecoder.DecodePage(
+                    stream,
+                    2,
+                    options));
+
+                stream.Position = 0;
+                Assert.Throws<ArgumentOutOfRangeException>(() => TiffPageDecoder.DecodePage(
+                    stream,
+                    1,
+                    new TiffToDjVuOptions()));
+            }
+            using (var stream = new MemoryStream(CreateSubIfdTiff(), false)) {
+                Assert.Throws<DjVuLimitExceededException>(() => TiffPageDecoder.DecodePage(
+                    stream,
+                    1,
+                    new TiffToDjVuOptions {
+                        IncludeReducedImages = true,
+                        MaxPages = 1
+                    }));
+            }
+        }
+
         [SkippableFact]
         public void IncludesSubIfdOnlyWhenRequested() {
             BridgeTestEnvironment.RequireShim();

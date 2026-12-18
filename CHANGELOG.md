@@ -2,7 +2,27 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-18
+
+### Added
+
+- `DjVuToTiffConverter` cancellation and progress support:
+  - `CancellationToken` and `IProgress<DjVuToTiffProgress>` overloads for
+    page, document, stream and file conversion;
+  - cancellation is observed during rendering, between pages, and between
+    TIFF strips/tiles, with TIFF handles released on cancellation;
+  - `DjVuToTiffProgress` reports source/output page indexes and stages.
+- Page subset conversion with `ConvertPages` and `ConvertFilePages`:
+  - preserves requested page order, validates indexes and duplicates;
+  - aligns TIFF `PageNumber`, metadata and sidecar indexes with output pages;
+  - cleans temporary files, publishes TIFF and sidecar transactionally with
+    rollback on cancellation or sidecar commit errors, and checks cancellation
+    between publishes.
+- `TiffPageDecoder` (normalized TIFF-to-`DjVuBitmap` decoding with
+  `IncludeReducedImages`/SubIFD support consistent with the converter) and
+  `TiffPageEncoder` (single-page TIFF encoding) helpers for scan preview and
+  image editing workflows.
+- `DjVuBookmarks` is now a public API for parsing and serializing outlines.
 
 ## [0.2.0] - 2026-12-13
 

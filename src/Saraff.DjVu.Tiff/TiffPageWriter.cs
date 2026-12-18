@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Threading;
 using Saraff.DjVu;
 using Saraff.Tiff;
 using Saraff.Tiff.Core;
@@ -20,7 +21,8 @@ namespace Saraff.DjVu.Tiff {
             int pageIndex,
             int pageCount,
             TiffOrientation orientation = TiffOrientation.TOPLEFT,
-            DjVuTiffTags? tagValues = null) {
+            DjVuTiffTags? tagValues = null,
+            CancellationToken cancellationToken = default) {
 
             DjVuPixelFormat format = bitmap.PixelFormat;
             bool bilevel = format == DjVuPixelFormat.BilevelMsb || format == DjVuPixelFormat.BilevelLsb;
@@ -119,56 +121,26 @@ namespace Saraff.DjVu.Tiff {
                 : checked(stripsPerPlane * (planar ? 3 : 1));
             var offsets = new List<TiffHandle>(tiled ? tileCount : stripCount);
             var byteCounts = new List<uint>(tiled ? tileCount : stripCount);
-            if (tiled) {
-                for (int tile = 0; tile < tileCount; tile++) {
-                    int tileX = (tile % tilesAcross) * tileWidth;
-                    int tileY = (tile / tilesAcross) * tileLength;
-                    byte[] data = CreateTile(bitmap, format, tileX, tileY, tileWidth, tileLength, tileStride);
-                    TiffCodecContext context = CreateContext(
-                        writer,
-                        bitmap,
-                        format,
-                        compression,
-                        tileLength,
-                        options.Predictor,
-                        tileLength,
-                        tile,
-                        options.T4Options,
-                        options.T6Options,
-                        tileWidth,
-                        tileLength);
-                    long start = writer.BaseStream.Position;
-                    TiffHandle handle = compression == TiffCompression.NONE
-                        ? writer.WriteData(data)
-                        : writer.WriteData(data, compression, context);
-                    long end = writer.BaseStream.Position;
-                    offsets.Add(handle);
-                    byteCounts.Add(checked((uint)(end - start)));
-                }
-            } else if (planar) {
-                byte[][] planes = {
-                    CreatePlane(bitmap, format, 0),
-                    CreatePlane(bitmap, format, 1),
-                    CreatePlane(bitmap, format, 2)
-                };
-                for (int plane = 0; plane < 3; plane++) {
-                    for (int strip = 0; strip < stripsPerPlane; strip++) {
-                        int sourceRow = strip * rowsPerStrip;
-                        int rows = Math.Min(rowsPerStrip, bitmap.Height - sourceRow);
-                        byte[] data = CreatePlaneStrip(planes[plane], bitmap.Width, sourceRow, rows);
+            try {
+                if (tiled) {
+                    for (int tile = 0; tile < tileCount; tile++) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        int tileX = (tile % tilesAcross) * tileWidth;
+                        int tileY = (tile / tilesAcross) * tileLength;
+                        byte[] data = CreateTile(bitmap, format, tileX, tileY, tileWidth, tileLength, tileStride);
                         TiffCodecContext context = CreateContext(
                             writer,
                             bitmap,
                             format,
                             compression,
-                            rowsPerStrip,
+                            tileLength,
                             options.Predictor,
-                            rows,
-                            plane * stripsPerPlane + strip,
+                            tileLength,
+                            tile,
                             options.T4Options,
                             options.T6Options,
-                            samplesPerPixel: 1,
-                            planarConfiguration: TiffPlanarConfig.SEPARATE);
+                            tileWidth,
+                            tileLength);
                         long start = writer.BaseStream.Position;
                         TiffHandle handle = compression == TiffCompression.NONE
                             ? writer.WriteData(data)
@@ -177,107 +149,140 @@ namespace Saraff.DjVu.Tiff {
                         offsets.Add(handle);
                         byteCounts.Add(checked((uint)(end - start)));
                     }
-                }
-            } else {
-                int sourceRow = 0;
-                for (int strip = 0; strip < stripCount; strip++) {
-                    int rows = Math.Min(rowsPerStrip, bitmap.Height - sourceRow);
-                    byte[] data = CreateStrip(bitmap, format, sourceRow, rows, rowStride);
-                    TiffCodecContext context = CreateContext(
-                        writer,
-                        bitmap,
-                        format,
-                        compression,
-                        rowsPerStrip,
-                        options.Predictor,
-                        rows,
-                        strip,
-                        options.T4Options,
-                        options.T6Options);
-                    long start = writer.BaseStream.Position;
-                    TiffHandle handle = compression == TiffCompression.NONE
-                        ? writer.WriteData(data)
-                        : writer.WriteData(data, compression, context);
-                    long end = writer.BaseStream.Position;
-                    offsets.Add(handle);
-                    byteCounts.Add(checked((uint)(end - start)));
-                    sourceRow += rows;
-                }
-            }
-
-            int dpi = ResolveDpi(bitmap, options);
-            var tags = new Collection<ITag> {
-                Tag<uint>.Create(TiffTags.ImageWidth, (uint)bitmap.Width),
-                Tag<uint>.Create(TiffTags.ImageLength, (uint)bitmap.Height),
-                Tag<TiffCompression>.Create(TiffTags.Compression, compression),
-                Tag<TiffPhotoMetric>.Create(TiffTags.PhotometricInterpretation, GetPhotometric(format)),
-                Tag<TiffOrientation>.Create(TiffTags.Orientation, orientation),
-                Tag<ushort>.Create(TiffTags.SamplesPerPixel, rgb ? (ushort)3 : (ushort)1),
-                Tag<TiffRational>.Create(TiffTags.XResolution, new TiffRational(dpi, 1)),
-                Tag<TiffRational>.Create(TiffTags.YResolution, new TiffRational(dpi, 1)),
-                Tag<TiffResolutionUnit>.Create(TiffTags.ResolutionUnit, TiffResolutionUnit.INCH),
-                Tag<TiffFillOrder>.Create(TiffTags.FillOrder, TiffFillOrder.MSB2LSB),
-                Tag<TiffPlanarConfig>.Create(TiffTags.PlanarConfiguration, planar ? TiffPlanarConfig.SEPARATE : TiffPlanarConfig.CONTIG),
-                Tag<string>.Create(
-                    TiffTags.Software,
-                    string.IsNullOrWhiteSpace(tagValues?.Software)
-                        ? "Saraff.DjVu.Tiff"
-                        : tagValues!.Software!)
-            };
-            if (tagValues != null) {
-                if (!string.IsNullOrWhiteSpace(tagValues.DocumentName)) {
-                    tags.Add(Tag<string>.Create(TiffTags.DocumentName, tagValues.DocumentName!));
-                }
-                if (!string.IsNullOrWhiteSpace(tagValues.ImageDescription)) {
-                    tags.Add(Tag<string>.Create(TiffTags.ImageDescription, tagValues.ImageDescription!));
-                }
-                if (!string.IsNullOrWhiteSpace(tagValues.Artist)) {
-                    tags.Add(Tag<string>.Create(TiffTags.Artist, tagValues.Artist!));
-                }
-                string? dateTime = DjVuTiffTags.FormatDateTime(tagValues.DateTime);
-                if (dateTime != null) {
-                    tags.Add(Tag<string>.Create(TiffTags.DateTime, dateTime));
-                }
-            }
-            if (tiled) {
-                tags.Add(Tag<uint>.Create(TiffTags.TileWidth, (uint)tileWidth));
-                tags.Add(Tag<uint>.Create(TiffTags.TileLength, (uint)tileLength));
-                tags.Add(Tag<TiffHandle>.Create(TiffTags.TileOffsets, offsets.ToArray()));
-                tags.Add(Tag<uint>.Create(TiffTags.TileByteCounts, byteCounts.ToArray()));
-            } else {
-                tags.Add(Tag<TiffHandle>.Create(TiffTags.StripOffsets, offsets.ToArray()));
-                tags.Add(Tag<uint>.Create(TiffTags.RowsPerStrip, (uint)rowsPerStrip));
-                tags.Add(Tag<uint>.Create(TiffTags.StripByteCounts, byteCounts.ToArray()));
-            }
-            if (rgb) {
-                tags.Add(Tag<ushort>.Create(TiffTags.BitsPerSample, 8, 8, 8));
-            } else {
-                tags.Add(Tag<ushort>.Create(TiffTags.BitsPerSample, bilevel ? (ushort)1 : (ushort)8));
-            }
-            if (options.Predictor && !bilevel && (compression == TiffCompression.LZW
-                || compression == TiffCompression.ADOBE_DEFLATE
-                || compression == TiffCompression.DEFLATE)) {
-                tags.Add(Tag<TiffPredictor>.Create(TiffTags.Predictor, TiffPredictor.HORIZONTAL));
-            }
-            if (compression == TiffCompression.CCITTFAX3) {
-                tags.Add(Tag<TiffGroup4Options>.Create(TiffTags.T4Options, options.T4Options));
-            } else if (compression == TiffCompression.CCITTFAX4) {
-                tags.Add(Tag<TiffGroup6Options>.Create(TiffTags.T6Options, options.T6Options));
-            }
-            if (pageCount > 1) {
-                tags.Add(Tag<TiffNewSubFileType>.Create(TiffTags.NewSubfileType, TiffNewSubFileType.PAGE));
-                if (options.WritePageNumber) {
-                    if (pageCount > ushort.MaxValue) {
-                        throw new DjVuLimitExceededException("The page count is too large for the TIFF PageNumber tag.");
+                } else if (planar) {
+                    byte[][] planes = {
+                        CreatePlane(bitmap, format, 0),
+                        CreatePlane(bitmap, format, 1),
+                        CreatePlane(bitmap, format, 2)
+                    };
+                    for (int plane = 0; plane < 3; plane++) {
+                        for (int strip = 0; strip < stripsPerPlane; strip++) {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            int sourceRow = strip * rowsPerStrip;
+                            int rows = Math.Min(rowsPerStrip, bitmap.Height - sourceRow);
+                            byte[] data = CreatePlaneStrip(planes[plane], bitmap.Width, sourceRow, rows);
+                            TiffCodecContext context = CreateContext(
+                                writer,
+                                bitmap,
+                                format,
+                                compression,
+                                rowsPerStrip,
+                                options.Predictor,
+                                rows,
+                                plane * stripsPerPlane + strip,
+                                options.T4Options,
+                                options.T6Options,
+                                samplesPerPixel: 1,
+                                planarConfiguration: TiffPlanarConfig.SEPARATE);
+                            long start = writer.BaseStream.Position;
+                            TiffHandle handle = compression == TiffCompression.NONE
+                                ? writer.WriteData(data)
+                                : writer.WriteData(data, compression, context);
+                            long end = writer.BaseStream.Position;
+                            offsets.Add(handle);
+                            byteCounts.Add(checked((uint)(end - start)));
+                        }
                     }
-                    tags.Add(Tag<ushort>.Create(
-                        TiffTags.PageNumber,
-                        checked((ushort)(pageIndex + 1)),
-                        checked((ushort)pageCount)));
+                } else {
+                    int sourceRow = 0;
+                    for (int strip = 0; strip < stripCount; strip++) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        int rows = Math.Min(rowsPerStrip, bitmap.Height - sourceRow);
+                        byte[] data = CreateStrip(bitmap, format, sourceRow, rows, rowStride);
+                        TiffCodecContext context = CreateContext(
+                            writer,
+                            bitmap,
+                            format,
+                            compression,
+                            rowsPerStrip,
+                            options.Predictor,
+                            rows,
+                            strip,
+                            options.T4Options,
+                            options.T6Options);
+                        long start = writer.BaseStream.Position;
+                        TiffHandle handle = compression == TiffCompression.NONE
+                            ? writer.WriteData(data)
+                            : writer.WriteData(data, compression, context);
+                        long end = writer.BaseStream.Position;
+                        offsets.Add(handle);
+                        byteCounts.Add(checked((uint)(end - start)));
+                        sourceRow += rows;
+                    }
                 }
-            }
 
-            try {
+                int dpi = ResolveDpi(bitmap, options);
+                var tags = new Collection<ITag> {
+                    Tag<uint>.Create(TiffTags.ImageWidth, (uint)bitmap.Width),
+                    Tag<uint>.Create(TiffTags.ImageLength, (uint)bitmap.Height),
+                    Tag<TiffCompression>.Create(TiffTags.Compression, compression),
+                    Tag<TiffPhotoMetric>.Create(TiffTags.PhotometricInterpretation, GetPhotometric(format)),
+                    Tag<TiffOrientation>.Create(TiffTags.Orientation, orientation),
+                    Tag<ushort>.Create(TiffTags.SamplesPerPixel, rgb ? (ushort)3 : (ushort)1),
+                    Tag<TiffRational>.Create(TiffTags.XResolution, new TiffRational(dpi, 1)),
+                    Tag<TiffRational>.Create(TiffTags.YResolution, new TiffRational(dpi, 1)),
+                    Tag<TiffResolutionUnit>.Create(TiffTags.ResolutionUnit, TiffResolutionUnit.INCH),
+                    Tag<TiffFillOrder>.Create(TiffTags.FillOrder, TiffFillOrder.MSB2LSB),
+                    Tag<TiffPlanarConfig>.Create(TiffTags.PlanarConfiguration, planar ? TiffPlanarConfig.SEPARATE : TiffPlanarConfig.CONTIG),
+                    Tag<string>.Create(
+                        TiffTags.Software,
+                        string.IsNullOrWhiteSpace(tagValues?.Software)
+                            ? "Saraff.DjVu.Tiff"
+                            : tagValues!.Software!)
+                };
+                if (tagValues != null) {
+                    if (!string.IsNullOrWhiteSpace(tagValues.DocumentName)) {
+                        tags.Add(Tag<string>.Create(TiffTags.DocumentName, tagValues.DocumentName!));
+                    }
+                    if (!string.IsNullOrWhiteSpace(tagValues.ImageDescription)) {
+                        tags.Add(Tag<string>.Create(TiffTags.ImageDescription, tagValues.ImageDescription!));
+                    }
+                    if (!string.IsNullOrWhiteSpace(tagValues.Artist)) {
+                        tags.Add(Tag<string>.Create(TiffTags.Artist, tagValues.Artist!));
+                    }
+                    string? dateTime = DjVuTiffTags.FormatDateTime(tagValues.DateTime);
+                    if (dateTime != null) {
+                        tags.Add(Tag<string>.Create(TiffTags.DateTime, dateTime));
+                    }
+                }
+                if (tiled) {
+                    tags.Add(Tag<uint>.Create(TiffTags.TileWidth, (uint)tileWidth));
+                    tags.Add(Tag<uint>.Create(TiffTags.TileLength, (uint)tileLength));
+                    tags.Add(Tag<TiffHandle>.Create(TiffTags.TileOffsets, offsets.ToArray()));
+                    tags.Add(Tag<uint>.Create(TiffTags.TileByteCounts, byteCounts.ToArray()));
+                } else {
+                    tags.Add(Tag<TiffHandle>.Create(TiffTags.StripOffsets, offsets.ToArray()));
+                    tags.Add(Tag<uint>.Create(TiffTags.RowsPerStrip, (uint)rowsPerStrip));
+                    tags.Add(Tag<uint>.Create(TiffTags.StripByteCounts, byteCounts.ToArray()));
+                }
+                if (rgb) {
+                    tags.Add(Tag<ushort>.Create(TiffTags.BitsPerSample, 8, 8, 8));
+                } else {
+                    tags.Add(Tag<ushort>.Create(TiffTags.BitsPerSample, bilevel ? (ushort)1 : (ushort)8));
+                }
+                if (options.Predictor && !bilevel && (compression == TiffCompression.LZW
+                    || compression == TiffCompression.ADOBE_DEFLATE
+                    || compression == TiffCompression.DEFLATE)) {
+                    tags.Add(Tag<TiffPredictor>.Create(TiffTags.Predictor, TiffPredictor.HORIZONTAL));
+                }
+                if (compression == TiffCompression.CCITTFAX3) {
+                    tags.Add(Tag<TiffGroup4Options>.Create(TiffTags.T4Options, options.T4Options));
+                } else if (compression == TiffCompression.CCITTFAX4) {
+                    tags.Add(Tag<TiffGroup6Options>.Create(TiffTags.T6Options, options.T6Options));
+                }
+                if (pageCount > 1) {
+                    tags.Add(Tag<TiffNewSubFileType>.Create(TiffTags.NewSubfileType, TiffNewSubFileType.PAGE));
+                    if (options.WritePageNumber) {
+                        if (pageCount > ushort.MaxValue) {
+                            throw new DjVuLimitExceededException("The page count is too large for the TIFF PageNumber tag.");
+                        }
+                        tags.Add(Tag<ushort>.Create(
+                            TiffTags.PageNumber,
+                            checked((ushort)(pageIndex + 1)),
+                            checked((ushort)pageCount)));
+                    }
+                }
+
                 return writer.WriteImageFileDirectory(owner, tags);
             } finally {
                 foreach (TiffHandle handle in offsets) {

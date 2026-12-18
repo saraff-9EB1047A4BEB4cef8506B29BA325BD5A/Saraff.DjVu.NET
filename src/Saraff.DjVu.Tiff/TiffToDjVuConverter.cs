@@ -680,64 +680,16 @@ namespace Saraff.DjVu.Tiff {
         private List<TiffPageInfo> ReadPages(TiffReader reader) {
             var pages = new List<TiffPageInfo>();
             try {
-                while (true) {
-                    TiffPageInfo? page = TiffDirectoryReader.ReadNext(reader, this._options);
-                    if (page == null) {
-                        break;
-                    }
-                    AddPage(pages, page);
-                }
-
-                if (this._options.IncludeReducedImages) {
-                    var seen = new HashSet<long>();
-                    TiffPageInfo[] topLevel = pages.ToArray();
-                    foreach (TiffPageInfo page in topLevel) {
-                        seen.Add(page.IfdOffset);
-                    }
-                    foreach (TiffPageInfo page in topLevel) {
-                        foreach (long offset in page.SubIfdOffsets) {
-                            this.VisitSubIfd(reader, offset, 1, pages, seen);
-                        }
-                    }
+                foreach (TiffPageInfo page in TiffDirectoryReader.ReadPages(
+                    reader,
+                    this._options,
+                    System.Threading.CancellationToken.None)) {
+                    pages.Add(page);
                 }
                 return pages;
             } catch {
                 DisposePages(pages);
                 throw;
-            }
-        }
-
-        private void VisitSubIfd(
-            TiffReader reader,
-            long offset,
-            int depth,
-            List<TiffPageInfo> pages,
-            HashSet<long> seen) {
-
-            if (offset <= 0 || !seen.Add(offset)) {
-                return;
-            }
-            if (this._options.MaxSubIfdDepth > 0 && depth > this._options.MaxSubIfdDepth) {
-                throw new DjVuLimitExceededException(
-                    $"The TIFF SubIFD depth exceeds the configured limit of {this._options.MaxSubIfdDepth}.");
-            }
-
-            TiffPageInfo? page = TiffDirectoryReader.ReadAt(reader, offset, this._options);
-            if (page == null) {
-                return;
-            }
-            seen.Add(page.IfdOffset);
-            AddPage(pages, page);
-            foreach (long child in page.SubIfdOffsets) {
-                this.VisitSubIfd(reader, child, depth + 1, pages, seen);
-            }
-        }
-
-        private void AddPage(List<TiffPageInfo> pages, TiffPageInfo page) {
-            pages.Add(page);
-            if (this._options.MaxPages > 0 && pages.Count > this._options.MaxPages) {
-                throw new DjVuLimitExceededException(
-                    $"The TIFF file contains more than the configured limit of {this._options.MaxPages} directories.");
             }
         }
 
@@ -757,18 +709,7 @@ namespace Saraff.DjVu.Tiff {
         }
 
         private bool IsSkipped(TiffPageInfo page) {
-            if (this._options.IncludeReducedImages) {
-                return false;
-            }
-            if (page.NewSubfileType.HasValue
-                && (page.NewSubfileType.Value
-                    & (uint)(TiffNewSubFileType.REDUCEDIMAGE | TiffNewSubFileType.MASK)) != 0) {
-                return true;
-            }
-            if (page.SubfileType.HasValue && page.SubfileType.Value == (ushort)TiffSubFileType.REDUCEDIMAGE) {
-                return true;
-            }
-            return false;
+            return !this._options.IncludeReducedImages && TiffDirectoryReader.IsReducedOrMask(page);
         }
 
         private static byte[] Encode(

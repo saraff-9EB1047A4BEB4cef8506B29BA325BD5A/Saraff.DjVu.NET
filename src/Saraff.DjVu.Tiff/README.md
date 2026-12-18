@@ -14,7 +14,17 @@ The package is licensed under GPL-2.0-or-later. It references `Saraff.DjVu`
     Group 3, and Group 4 strips/tiles where supported;
   - TIFF strips or tiles, including edge tiles;
   - DPI and page orientation in TIFF tags, with normalized or preserved
-    orientation modes.
+    orientation modes;
+  - cancellation and progress reporting (`CancellationToken`,
+    `IProgress<DjVuToTiffProgress>`) for page, document, stream and file
+    conversion;
+  - page subset conversion in requested order with `ConvertPages` and
+    `ConvertFilePages`, aligned TIFF `PageNumber` tags, metadata, outline
+    pages and sidecar indexes; atomic file publishing with rollback on
+    cancellation or sidecar failures;
+  - normalized TIFF-to-`DjVuBitmap` decoding via `TiffPageDecoder` and
+    single-page TIFF encoding via `TiffPageEncoder` for preview and editing
+    workflows, with SubIFD support consistent with `IncludeReducedImages`.
 - TIFF to DjVu:
   - bilevel via JB2; gray/RGB via IW44;
   - `NONE`, `PACKBITS`, `LZW`, Deflate, CCITT RLE/RLEW/G3/G4 input;
